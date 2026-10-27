@@ -7,8 +7,9 @@
  *   1. 计算下一个重置时刻（每月 23 号 0 点，处理跨月/跨年）
  *   2. 计算剩余天数 daysLeft（从现在到重置时刻向上取整，至少 1 天）
  *   3. 结合近 30 天日均用量，预估积分是否够用到重置日
- *   4. 计算接下来每天平均可用积分（remaining / daysLeft）
+ *   4. 计算接下来每天平均可用积分（remaining / daysLeft，四舍五入取整）
  *   5. 生成结论与建议文案（富余 → 可多用高倍率模型；紧张 → 建议低倍率）
+ *   6. 每日可用量分级（<300 low / 300-700 mid / >700 high），供渲染层配色
  *
  * 输入：
  *   - quotaSummary：来自 api.js fetchQuota 的 shared_quota.quota_summary
@@ -82,7 +83,8 @@ function getDaysLeft(now) {
  *   dailyAvgCredits,  // 透传日均用量（null = 无数据）
  *   projectedUsage,   // 预计到重置日的总用量（日均 × daysLeft，无数据为 null）
  *   isSufficient,     // 积分是否够用（null = 无法判断）
- *   dailyAvailable,   // 每天平均可用积分（remaining / daysLeft，保留 1 位小数）
+ *   dailyAvailable,   // 每天平均可用积分（remaining / daysLeft，四舍五入取整）
+ *   dailyAvailableLevel, // 'low' | 'mid' | 'high'（<300 / 300-700 / >700）
  *   message           // 结论与建议文案
  * }
  */
@@ -93,8 +95,16 @@ function buildPlan(quotaSummary, dailyAvgCredits) {
 
   const resetDate = `${reset.getFullYear()}-${String(reset.getMonth() + 1).padStart(2, '0')}-${String(reset.getDate()).padStart(2, '0')}`;
 
-  // 每天平均可用积分（保留 1 位小数）
-  const dailyAvailable = Math.round((remaining / daysLeft) * 10) / 10;
+  // 每天平均可用积分（四舍五入取整）
+  const dailyAvailable = Math.round(remaining / daysLeft);
+
+  // 每日可用量分级（供渲染层配色：<300 红 / 300-700 橙 / >700 绿）
+  let dailyAvailableLevel = 'low';
+  if (dailyAvailable >= 700) {
+    dailyAvailableLevel = 'high';
+  } else if (dailyAvailable >= 300) {
+    dailyAvailableLevel = 'mid';
+  }
 
   let projectedUsage = null;
   let isSufficient = null;
@@ -127,6 +137,7 @@ function buildPlan(quotaSummary, dailyAvgCredits) {
     projectedUsage,
     isSufficient,
     dailyAvailable,
+    dailyAvailableLevel,
     message
   };
 }

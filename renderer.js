@@ -53,6 +53,9 @@ function initRenderer() {
     quotaProgressBar: document.getElementById('quotaProgressBar'),
     quotaUnit: document.getElementById('quotaUnit'),
     quotaPlan: document.getElementById('quotaPlan'),
+    // 右上角剩余日均可用积分
+    quotaDaily: document.getElementById('quotaDaily'),
+    quotaDailyValue: document.getElementById('quotaDailyValue'),
     // 登录过期按钮
     loginBtn: document.getElementById('loginBtn')
   };
@@ -234,8 +237,9 @@ function createSubtotalRow(date, credits, cost, calls) {
  *
  * @param {object} aggregatedData - 聚合后的数据（来自 aggregator.js）
  * @param {boolean} isComplete - 数据是否完整（false = 分页被截断）
+ * @param {string} [range] - 当前时间范围（'today'/'yesterday' 时隐藏日均行，因日均与总数相同）
  */
-function renderTable(aggregatedData, isComplete) {
+function renderTable(aggregatedData, isComplete, range) {
   if (!dom) return;
 
   const { summary, days } = aggregatedData;
@@ -250,12 +254,20 @@ function renderTable(aggregatedData, isComplete) {
   dom.tableBody.innerHTML = '';
 
   // 更新汇总行（含日均，花费显示人民币）
+  // "今天"/"昨天"单日面板：日均与总数相同，隐藏日均行避免重复
+  const showDailyAvg = range !== 'today' && range !== 'yesterday';
   dom.totalCredits.textContent = formatCredits(summary.totalCredits);
   dom.totalCost.textContent = formatCostCNY(summary.totalCost);
   dom.totalCalls.textContent = summary.totalCalls;
-  dom.dailyAvgCredits.textContent = formatCredits(summary.dailyAvgCredits);
-  dom.dailyAvgCost.textContent = formatCostCNY(summary.dailyAvgCost);
-  dom.dailyAvgCalls.textContent = summary.dailyAvgCalls;
+  if (showDailyAvg) {
+    dom.dailyAvgCredits.textContent = formatCredits(summary.dailyAvgCredits);
+    dom.dailyAvgCost.textContent = formatCostCNY(summary.dailyAvgCost);
+    dom.dailyAvgCalls.textContent = summary.dailyAvgCalls;
+  }
+  const dailyAvgRow = document.getElementById('dailyAvgRow');
+  if (dailyAvgRow) {
+    dailyAvgRow.style.display = showDailyAvg ? 'flex' : 'none';
+  }
 
   // 遍历每天数据，渲染 Charged 和 Not Charged
   for (const day of days) {
@@ -346,9 +358,31 @@ function renderQuotaCard(quotaSummary, plan) {
   // 使用率超过 80% 时进度条转为警示色
   dom.quotaProgressBar.classList.toggle('quota-progress__bar--warn', percentage >= 80);
 
-  // 每日可用规划文案
+  // 每日可用规划文案（"剩余日均可用 X 积分"加粗高亮，按级别配色）
   if (dom.quotaPlan) {
-    dom.quotaPlan.textContent = plan ? plan.message : '';
+    if (plan && plan.message) {
+      // 每日可用量分级 class：<300 红 / 300-700 橙 / >700 绿
+      const levelClass = plan.dailyAvailableLevel === 'high'
+        ? 'quota-plan__value--high'
+        : (plan.dailyAvailableLevel === 'mid' ? 'quota-plan__value--mid' : 'quota-plan__value--low');
+      // 将文案中"剩余日均可用 X 积分"替换为加粗高亮版本
+      const highlighted = plan.message.replace(
+        /剩余日均可用 (\d+) 积分/,
+        `剩余日均可用 <strong class="${levelClass}">$1</strong> 积分`
+      );
+      dom.quotaPlan.innerHTML = highlighted === plan.message
+        ? plan.message
+        : highlighted;
+    } else {
+      dom.quotaPlan.textContent = '';
+    }
+  }
+
+  // 右上角大号显示剩余日均可用积分（按级别配色）
+  if (dom.quotaDaily && dom.quotaDailyValue && plan) {
+    dom.quotaDailyValue.textContent = formatCredits(plan.dailyAvailable);
+    dom.quotaDaily.classList.remove('quota-card__daily--low', 'quota-card__daily--mid', 'quota-card__daily--high');
+    dom.quotaDaily.classList.add(`quota-card__daily--${plan.dailyAvailableLevel || 'low'}`);
   }
 
   // 显示卡片

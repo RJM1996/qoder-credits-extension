@@ -92,12 +92,50 @@ body {
   border-bottom: 1px solid #e0e0e0;
 }
 
+/* 标题行：左侧标题 + 右上角剩余日均可用 */
+.quota-card__title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+/* 右上角：剩余日均可用积分（紧凑单行，大号数字） */
+.quota-card__daily {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.quota-card__daily-label {
+  font-size: 10px;
+  color: #999;
+}
+
+.quota-card__daily strong {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-card__daily-unit {
+  font-size: 10px;
+  color: #999;
+}
+
+/* 日均可用分级配色（<300 红 / 300-700 橙 / >700 绿） */
+.quota-card__daily--low strong { color: #e74c3c; }
+.quota-card__daily--mid strong { color: #e67e22; }
+.quota-card__daily--high strong { color: #4b9a40; }
+
 .quota-card__title {
   font-size: 11px;
   font-weight: 600;
   color: #3d8335;
   letter-spacing: 0.3px;
-  margin-bottom: 6px;
 }
 
 .quota-card__unit {
@@ -168,6 +206,22 @@ body {
   font-size: 11px;
   color: #666;
   line-height: 1.5;
+}
+
+/* 剩余日均可用积分加粗高亮（<300 红 / 300-700 橙 / >700 绿） */
+.quota-plan__value--low {
+  color: #e74c3c;
+  font-weight: 700;
+}
+
+.quota-plan__value--mid {
+  color: #e67e22;
+  font-weight: 700;
+}
+
+.quota-plan__value--high {
+  color: #4b9a40;
+  font-weight: 700;
 }
 
 /* ---------- 去登录按钮 ---------- */

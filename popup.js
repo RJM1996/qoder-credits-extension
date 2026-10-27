@@ -252,7 +252,7 @@ async function loadData(range) {
       const cached = await getCache(range);
       if (cached && cached.aggregated) {
         // 缓存命中，直接渲染
-        window.QoderRenderer.renderTable(cached.aggregated, cached.isComplete);
+        window.QoderRenderer.renderTable(cached.aggregated, cached.isComplete, range);
         return;
       }
     }
@@ -280,7 +280,7 @@ async function loadData(range) {
     const aggregated = window.QoderAggregator.aggregate(records);
 
     // 渲染表格
-    window.QoderRenderer.renderTable(aggregated, isComplete);
+    window.QoderRenderer.renderTable(aggregated, isComplete, range);
 
     // 写入缓存（"今天"不缓存）
     if (range !== 'today') {
