@@ -227,19 +227,21 @@ body {
 /* ---------- 去登录按钮 ---------- */
 .btn-login {
   margin-top: 8px;
+  margin-left: 8px;
   padding: 6px 20px;
   border: 1px solid #4b9a40;
   border-radius: 6px;
-  background: #fff;
-  color: #4b9a40;
+  background: #4b9a40;
+  color: #fff;
   font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .btn-login:hover {
-  background: #4b9a40;
-  color: #fff;
+  background: #3d8335;
+  border-color: #3d8335;
 }
 
 /* ---------- 汇总行 ---------- */

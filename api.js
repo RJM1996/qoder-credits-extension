@@ -134,7 +134,10 @@ async function fetchPage(page, startTime, endTime, nextToken, signal) {
 
     if (!resp.ok) {
       // 根据 HTTP 状态码返回友好错误消息
-      throw new Error(mapHttpError(resp.status));
+      const err = new Error(mapHttpError(resp.status));
+      // 标记状态码，供 popup 判断是否显示"去登录"按钮
+      err.status = resp.status;
+      throw err;
     }
 
     const json = await resp.json();
