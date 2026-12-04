@@ -4,20 +4,27 @@
  * ============================================================
  *
  * 职责：
- *   1. DOMContentLoaded 时默认选中"今天"并触发数据加载
- *   2. 监听时间范围按钮点击，切换 active 状态并重新加载数据
- *   3. 加载中显示 loading 状态，加载完成隐藏
- *   4. 加载失败显示错误信息和重试按钮
- *   5. 调用 api.js 获取数据 → 调用 aggregator.js 聚合 → 调用 renderer.js 渲染
- *   6. 加载配额卡片：拉取配额 API + 近 30 天日均 → quota.js 规划 → 渲染
- *   7. 登录过期（401/403）时显示"去登录"按钮，点击打开 qoder.com
+ *   1. 顶部 Qoder | TokenHub 视图切换（tab），两视图共用时间筛选与表格布局
+ *   2. DOMContentLoaded 时默认选中"今天"并触发数据加载
+ *   3. 监听时间范围按钮点击，切换 active 状态并重新加载数据
+ *   4. 加载中显示 loading 状态，加载完成隐藏
+ *   5. 加载失败显示错误信息和重试按钮
+ *   6. Qoder 视图：api.js 获取 → aggregator.js 聚合 → renderer.js 渲染
+ *      TokenHub 视图：tokenhub-api.js 获取 → tokenhub-aggregator.js 聚合
+ *      → tokenhub-renderer.js 渲染（本地按 chargedAt 过滤时间范围）
+ *   7. Qoder 视图加载配额卡片；TokenHub 视图渲染 dayTotals 汇总卡片
+ *   8. 登录过期（401/403）时显示"去登录"按钮，按视图跳转对应登录页
  *
  * 关键约束：
- *   - 用户快速切换时间范围时取消上一个请求（AbortController）
+ *   - 用户快速切换时间范围/视图时取消上一个请求（AbortController）
  *   - "今天"面板每次都重新请求，其他面板数据缓存一天
  *   - 配额数据不缓存，每次打开 popup 都重新请求
+ *   - TokenHub 接口按周期返回全量明细，本地按时间范围过滤
  * ============================================================
  */
+
+/** 当前视图：'qoder' | 'tokenhub' */
+let currentView = 'qoder';
 
 /** 当前选中的时间范围 */
 let currentRange = 'today';
@@ -25,8 +32,93 @@ let currentRange = 'today';
 /** 当前请求的 AbortController（用于取消上一个请求） */
 let currentAbortController = null;
 
+/**
+ * TokenHub 请求经 background service worker 代理（CORS 修复）
+ *
+ * 根因：popup origin（chrome-extension://<id>）跨域 POST + JSON 触发 CORS
+ * preflight，TokenHub 服务端未放行 chrome-extension origin，浏览器直接
+ * 拦截 fetch（TypeError: Failed to fetch）。MV3 中 host_permissions 授权
+ * 的 background worker fetch 不受页面 CORS 限制，故 TokenHub 请求全部
+ * 移到 background 执行，popup 通过 chrome.runtime.sendMessage 通信。
+ *
+ * Qoder 视图请求保持 popup 直接 fetch（工作正常）。
+ */
+
+/**
+ * TokenHub 加载代数（generation）计数器
+ *
+ * 竞态保护设计（第四轮修复）：
+ *   递增只发生在 loadTokenHubData 入口（用户切换时间范围/视图触发新的
+ *   加载），渲染前比对此代数判断结果是否过期。
+ *
+ *   早期 requestId 方案的缺陷：所有 background 请求（主 usage / quota /
+ *   30 天日均）都递增同一个全局序号。'today' 面板下配额规划内部的
+ *   30 天日均请求会先 await getCache 让出事件循环，之后才发起 usage
+ *   请求，把序号推进到比主流程更大的值，导致主流程响应被误判为过期、
+ *   静默丢弃、loading 永不结束。
+ *
+ *   generation 方案下，loadTokenHubQuota / getTokenHub30DaysDailyAvg 内部
+ *   的请求不再影响主流程的有效性判断。
+ */
+let tokenhubGeneration = 0;
+
+/**
+ * 调用 background 执行 TokenHub 请求
+ *
+ * 错误对象不可跨 message channel 序列化，background 返回
+ * {ok:false, error:{message, status}}，此处还原为带 status 的 Error。
+ *
+ * @param {string} type - 'tokenhub-usage' | 'tokenhub-quota'
+ * @returns {Promise<object>} 成功时 resolve 数据；失败时 reject Error（含 status）
+ */
+function callTokenHubBackground(type) {
+  return new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage({ type }, response => {
+      if (chrome.runtime.lastError) {
+        reject(new Error('后台服务通信失败，请重新加载插件后重试'));
+        return;
+      }
+      if (!response || typeof response !== 'object') {
+        reject(new Error('后台服务响应异常'));
+        return;
+      }
+      if (response.ok) {
+        resolve(response.data);
+      } else {
+        // 还原错误（含 status 标记，供 isAuthError 判断显示"去登录"按钮）
+        const err = new Error((response.error && response.error.message) || '未知错误');
+        if (response.error && response.error.status !== undefined) {
+          err.status = response.error.status;
+        }
+        reject(err);
+      }
+    });
+  });
+}
+
+/**
+ * 发起 TokenHub 请求（纯代理，不递增任何计数器）
+ *
+ * 竞态保护由调用方（loadTokenHubData）通过 generation 比对实现，
+ * 见 tokenhubGeneration 注释。
+ *
+ * @param {string} type - 'tokenhub-usage' | 'tokenhub-quota'
+ * @returns {Promise<object>} background 返回的数据
+ */
+async function requestTokenHub(type) {
+  return callTokenHubBackground(type);
+}
+
+/** 当前 generation 是否仍为最新（过期响应应被忽略） */
+function isLatestTokenHubGeneration(generation) {
+  return generation === tokenhubGeneration;
+}
+
 /** DOM 元素引用 */
 let rangeButtons = [];
+
+/** 视图切换 tab 按钮 */
+let viewTabButtons = [];
 
 /**
  * 缓存管理
@@ -34,8 +126,8 @@ let rangeButtons = [];
  * 缓存策略：
  *   - "今天"不缓存，每次都重新请求
  *   - 其他面板（昨天/近7天/近30天）缓存到 chrome.storage.local
- *   - 缓存 key 格式：cache_<range>_<YYYY-MM-DD>
- *   - 缓存含 records + isComplete + 聚合结果，当天有效
+ *   - 缓存 key 格式：cache_<view>_<range>_<YYYY-MM-DD>（视图间隔离）
+ *   - 缓存含数据 + isComplete + 聚合结果，当天有效
  */
 
 /**
@@ -49,25 +141,27 @@ function getTodayStr() {
 }
 
 /**
- * 生成缓存 key
+ * 生成缓存 key（含视图前缀，两视图缓存隔离）
  *
+ * @param {string} view - 视图（'qoder' | 'tokenhub'）
  * @param {string} range - 时间范围
  * @returns {string}
  */
-function getCacheKey(range) {
-  return `cache_${range}_${getTodayStr()}`;
+function getCacheKey(view, range) {
+  return `cache_${view}_${range}_${getTodayStr()}`;
 }
 
 /**
  * 从缓存读取数据
  *
+ * @param {string} view - 视图
  * @param {string} range - 时间范围
- * @returns {Promise<object|null>} 缓存数据 { records, isComplete, aggregated } 或 null
+ * @returns {Promise<object|null>} 缓存数据或 null
  */
-async function getCache(range) {
+async function getCache(view, range) {
   return new Promise(resolve => {
-    chrome.storage.local.get(getCacheKey(range), result => {
-      resolve(result[getCacheKey(range)] || null);
+    chrome.storage.local.get(getCacheKey(view, range), result => {
+      resolve(result[getCacheKey(view, range)] || null);
     });
   });
 }
@@ -75,11 +169,12 @@ async function getCache(range) {
 /**
  * 写入缓存
  *
+ * @param {string} view - 视图
  * @param {string} range - 时间范围
- * @param {object} data - { records, isComplete, aggregated }
+ * @param {object} data - 缓存数据
  */
-async function setCache(range, data) {
-  const key = getCacheKey(range);
+async function setCache(view, range, data) {
+  const key = getCacheKey(view, range);
   const obj = {};
   obj[key] = data;
   return new Promise(resolve => {
@@ -116,11 +211,73 @@ function setButtonsDisabled(disabled) {
 /**
  * 判断错误是否为登录过期（401/403）
  *
- * @param {Error} err - 错误对象（api.js 会挂 status 属性）
+ * @param {Error} err - 错误对象（api 层会挂 status 属性）
  * @returns {boolean}
  */
 function isAuthError(err) {
   return !!(err && (err.status === 401 || err.status === 403));
+}
+
+/**
+ * 打开登录/用量页面（按当前视图跳转）
+ *
+ * Qoder → qoder.com/account/usage
+ * TokenHub → token-hub.alibaba-inc.com/bridge/usage/analytics
+ * popup 中使用 chrome.tabs.create，打开后 popup 自动关闭属正常行为。
+ */
+function openLoginPage() {
+  const url = currentView === 'tokenhub'
+    ? window.TokenHubAPI.TOKENHUB_LOGIN_URL
+    : 'https://qoder.com/account/usage';
+  if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
+    chrome.tabs.create({ url, active: true });
+  } else {
+    window.open(url, '_blank');
+  }
+}
+
+/**
+ * 切换视图（Qoder / TokenHub）
+ *
+ * 处理内容：
+ *   1. 更新 tab 按钮 active 状态与 aria-selected
+ *   2. body 加/移除 view--tokenhub 类（CSS 控制花费列/汇总项隐藏）
+ *   3. 切换卡片区域：Qoder 显示配额卡片，TokenHub 显示 dayTotals 汇总卡片
+ *   4. 触发当前时间范围的数据加载
+ *
+ * @param {string} view - 'qoder' | 'tokenhub'
+ */
+function switchView(view) {
+  if (view === currentView) return; // 已选中，不重复处理
+
+  currentView = view;
+
+  // 更新 tab 按钮
+  viewTabButtons.forEach(btn => {
+    const isActive = btn.dataset.view === view;
+    btn.classList.toggle('view-tab--active', isActive);
+    btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  });
+
+  // body 类切换（CSS 隐藏 TokenHub 视图的花费列与花费汇总项）
+  document.body.classList.toggle('view--tokenhub', view === 'tokenhub');
+
+  // 切换卡片区域
+  const quotaCard = document.getElementById('quotaCard');
+  const tokenhubCard = document.getElementById('tokenhubCard');
+  if (view === 'tokenhub') {
+    if (quotaCard) quotaCard.style.display = 'none';
+    if (tokenhubCard) tokenhubCard.style.display = 'none'; // 数据加载后由 renderTokenHubCard 显示
+  } else {
+    if (tokenhubCard) tokenhubCard.style.display = 'none';
+    // 配额卡片由 loadQuota 重新渲染显示
+  }
+
+  // 触发当前时间范围的数据加载
+  loadData(currentRange);
+
+  // 重新加载配额卡片（按视图分发，TokenHub 视图渲染 productivity 配额卡片）
+  loadQuota();
 }
 
 /**
@@ -133,8 +290,8 @@ function isAuthError(err) {
  */
 async function get30DaysDailyAvg() {
   try {
-    // 先查 30days 面板缓存（当天有效）
-    const cached = await getCache('30days');
+    // 先查 30days 面板缓存（当天有效，Qoder 视图）
+    const cached = await getCache('qoder', '30days');
     if (cached && cached.aggregated && cached.aggregated.summary) {
       const avg = cached.aggregated.summary.dailyAvgCredits;
       if (cached.aggregated.summary.dayCount > 0) {
@@ -149,7 +306,7 @@ async function get30DaysDailyAvg() {
     const aggregated = window.QoderAggregator.aggregate(records);
 
     // 回写缓存，供 30days 面板复用
-    await setCache('30days', { records, isComplete: true, aggregated });
+    await setCache('qoder', '30days', { records, isComplete: true, aggregated });
 
     if (aggregated.summary.dayCount > 0) {
       return aggregated.summary.dailyAvgCredits;
@@ -162,15 +319,130 @@ async function get30DaysDailyAvg() {
 }
 
 /**
- * 加载配额卡片（每次打开 popup 都重新请求，不缓存）
+ * 获取 TokenHub 近 30 天日均积分（用于配额规划）
+ *
+ * 数据来源优先级：
+ *   1. 调用方传入的 usageResultPromise（主流程已拉取的全量明细，复用去重）
+ *   2. 30days 面板缓存（当天有效）
+ *   3. 经 background 单独拉取全量明细
+ * 拉取失败或无数据时返回 null（规划降级为"无法预估"）。
+ *
+ * @param {Promise<object>} [usageResultPromise] - 主流程的 usage 结果 Promise
+ *   （{items, dayTotals, isComplete}，resolve 后复用，避免重复请求）
+ * @returns {Promise<number|null>} 日均积分，无数据/失败返回 null
+ */
+async function getTokenHub30DaysDailyAvg(usageResultPromise) {
+  try {
+    // 优先复用主流程已发起的 usage 请求结果（避免重复全量拉取）
+    if (usageResultPromise) {
+      const result = await usageResultPromise;
+      const filtered = window.TokenHubAggregator.tokenhubFilterByRange(result.items, '30days');
+      const aggregated = window.TokenHubAggregator.tokenhubAggregate(filtered);
+
+      // 回写 30days 缓存，供 30days 面板复用（保持缓存回写逻辑）
+      await setCache('tokenhub', '30days', {
+        items: result.items,
+        dayTotals: result.dayTotals,
+        isComplete: result.isComplete,
+        aggregated
+      });
+
+      if (aggregated.summary.dayCount > 0) {
+        return aggregated.summary.dailyAvgCredits;
+      }
+      return null;
+    }
+
+    // 先查 30days 面板缓存（当天有效，TokenHub 视图）
+    const cached = await getCache('tokenhub', '30days');
+    if (cached && cached.aggregated && cached.aggregated.summary) {
+      if (cached.aggregated.summary.dayCount > 0) {
+        return cached.aggregated.summary.dailyAvgCredits;
+      }
+      return null; // 缓存存在但无记录
+    }
+
+    // 缓存未命中，经 background 拉取当前周期全量明细后本地过滤近 30 天
+    const result = await requestTokenHub('tokenhub-usage');
+    const filtered = window.TokenHubAggregator.tokenhubFilterByRange(result.items, '30days');
+    const aggregated = window.TokenHubAggregator.tokenhubAggregate(filtered);
+
+    // 回写缓存，供 30days 面板复用
+    await setCache('tokenhub', '30days', {
+      items: result.items,
+      dayTotals: result.dayTotals,
+      isComplete: result.isComplete,
+      aggregated
+    });
+
+    if (aggregated.summary.dayCount > 0) {
+      return aggregated.summary.dailyAvgCredits;
+    }
+    return null;
+  } catch (err) {
+    // 日均获取失败不阻塞配额卡片，规划降级
+    return null;
+  }
+}
+
+/**
+ * 加载 TokenHub 配额卡片（每次打开 popup / 切换到 TokenHub 视图都重新请求，不缓存）
  *
  * 流程：
- *   1. 并行拉取配额 API 与近 30 天日均
- *   2. quota.js buildPlan 计算每日可用规划
- *   3. renderer.js renderQuotaCard 渲染
+ *   1. 并行拉取额度接口（quota-summary）与近 30 天日均
+ *      （若传入 usageResultPromise 则复用主流程数据，避免重复请求）
+ *   2. tokenhub-quota.js buildTokenHubPlan 计算每日可用规划
+ *   3. tokenhub-renderer.js renderTokenHubQuotaCard 渲染（含 dayTotals 周期汇总）
  *   4. 登录过期（401/403）时显示"去登录"按钮
+ *   5. 同时返回 modeMap（modeCode → 模型名映射），供明细表格聚合使用
+ *
+ * @param {Promise<object>} [usageResultPromise] - 主流程的 usage 结果 Promise（可选复用）
+ * @returns {Promise<Map<string, string>|null>} modeMap（额度接口失败时返回 null）
+ */
+async function loadTokenHubQuota(usageResultPromise) {
+  try {
+    // 并行拉取：额度（经 background 代理）+ 近 30 天日均（日均失败不阻塞）
+    const quotaPromise = requestTokenHub('tokenhub-quota');
+    const avgPromise = getTokenHub30DaysDailyAvg(usageResultPromise);
+
+    const quotaData = await quotaPromise;
+    const dailyAvg = await avgPromise;
+
+    // 计算规划并渲染（dayTotals 周期汇总由 loadTokenHubData 单独渲染，
+    // 此处先渲染配额部分，dayTotals 子行在明细数据到达后填充）
+    const plan = window.TokenHubQuota.buildTokenHubPlan(quotaData, dailyAvg);
+    window.TokenHubRenderer.renderTokenHubQuotaCard(quotaData, plan);
+
+    // 返回 modeMap 供明细聚合解析模型名
+    return window.TokenHubQuota.buildModeNameMap(quotaData);
+  } catch (err) {
+    // 登录过期：显示提示 + "去登录"按钮
+    if (isAuthError(err)) {
+      window.QoderRenderer.showError('登录已过期', true);
+      return null;
+    }
+    // 其他错误：配额卡片保持隐藏，不打断主表格流程
+    return null;
+  }
+}
+
+/**
+ * 加载配额卡片（按当前视图分发）
+ *
+ * Qoder 视图：qoder.com 配额接口 + 近 30 天日均 → quota.js 规划 → 渲染
+ * TokenHub 视图：quota-summary 接口 + 近 30 天日均 → tokenhub-quota.js 规划 → 渲染
  */
 async function loadQuota() {
+  if (currentView === 'tokenhub') {
+    return loadTokenHubQuota();
+  }
+  return loadQoderQuota();
+}
+
+/**
+ * Qoder 视图配额卡片加载（原有逻辑）
+ */
+async function loadQoderQuota() {
   try {
     // 并行拉取：配额 + 近 30 天日均（日均失败不阻塞）
     const quotaPromise = window.QoderAPI.fetchQuota();
@@ -202,11 +474,13 @@ function dom_quotaCardSafe() {
 }
 
 /**
- * 打开 qoder.com 登录/用量页面
+ * 打开 qoder.com 登录/用量页面（保留旧函数名兼容，实际按视图跳转）
  * popup 中使用 chrome.tabs.create，打开后 popup 自动关闭属正常行为。
  */
 function openLoginPage() {
-  const url = 'https://qoder.com/account/usage';
+  const url = currentView === 'tokenhub'
+    ? window.TokenHubAPI.TOKENHUB_LOGIN_URL
+    : 'https://qoder.com/account/usage';
   if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
     chrome.tabs.create({ url, active: true });
   } else {
@@ -215,21 +489,34 @@ function openLoginPage() {
 }
 
 /**
- * 加载数据主流程
+ * 加载数据主流程（按当前视图分发）
  *
- * 流程：
- *   1. 取消上一个正在进行的请求（如果有）
- *   2. 创建新的 AbortController
- *   3. 显示 loading 状态
- *   4. "今天"每次都请求；其他面板先查缓存，命中则直接渲染
- *   5. 缓存未命中时调用 api.js 获取数据
- *   6. 调用 aggregator.js 聚合
- *   7. 调用 renderer.js 渲染
- *   8. 异常时显示错误状态
+ * Qoder 视图流程：
+ *   1. 取消上一个请求 → 显示 loading
+ *   2. "今天"每次请求；其他面板先查缓存，命中直接渲染
+ *   3. api.js 拉取 → aggregator.js 聚合 → renderer.js 渲染
+ *
+ * TokenHub 视图流程：
+ *   1. 接口按周期返回全量明细，本地按时间范围（chargedAt）过滤
+ *   2. "今天"每次请求；其他面板缓存全量数据，过滤与聚合在本地完成
+ *   3. tokenhub-api.js 拉取 → 本地过滤 → tokenhub-aggregator.js 聚合
+ *      → tokenhub-renderer.js 渲染 + dayTotals 汇总卡片
  *
  * @param {string} range - 时间范围预设
  */
 async function loadData(range) {
+  if (currentView === 'tokenhub') {
+    return loadTokenHubData(range);
+  }
+  return loadQoderData(range);
+}
+
+/**
+ * Qoder 视图数据加载
+ *
+ * @param {string} range - 时间范围预设
+ */
+async function loadQoderData(range) {
   // 取消上一个请求
   if (currentAbortController) {
     currentAbortController.abort();
@@ -249,7 +536,7 @@ async function loadData(range) {
   try {
     // "今天"不缓存，其他面板先查缓存
     if (range !== 'today') {
-      const cached = await getCache(range);
+      const cached = await getCache('qoder', range);
       if (cached && cached.aggregated) {
         // 缓存命中，直接渲染
         window.QoderRenderer.renderTable(cached.aggregated, cached.isComplete, range);
@@ -284,7 +571,7 @@ async function loadData(range) {
 
     // 写入缓存（"今天"不缓存）
     if (range !== 'today') {
-      await setCache(range, { records, isComplete, aggregated });
+      await setCache('qoder', range, { records, isComplete, aggregated });
     }
 
   } catch (err) {
@@ -297,6 +584,127 @@ async function loadData(range) {
     window.QoderRenderer.showError(err.message || '未知错误', isAuthError(err));
   } finally {
     setButtonsDisabled(false);
+  }
+}
+
+/**
+ * TokenHub 视图数据加载
+ *
+ * 流程：
+ *   1. 入口递增 generation（作废旧加载的渲染资格）→ 显示 loading
+ *   2. "今天"每次请求；其他面板先查缓存（缓存全量明细 + dayTotals）
+ *   3. 经 background 拉取当前周期全量明细（cursor 分页循环在 worker 内执行）
+ *   4. 并行拉取额度接口（不缓存，获取配额 + modeMap 模型名映射），
+ *      并把主流程的 usage 结果 Promise 传给配额规划复用（避免重复全量请求）
+ *   5. 本地按 chargedAt 过滤时间范围 → 聚合（modeMap 解析模型名）→ 渲染表格
+ *   6. 渲染配额卡片（productivity 配额 + 每日可用规划 + dayTotals 周期汇总）
+ *
+ * 竞态处理：generation 比对忽略过期响应（见 tokenhubGeneration 注释）。
+ * generation 只在本函数入口递增，配额规划内部的请求不影响主流程有效性。
+ *
+ * @param {string} range - 时间范围预设
+ */
+async function loadTokenHubData(range) {
+  // 入口递增 generation：作废所有旧加载的渲染资格
+  const generation = ++tokenhubGeneration;
+
+  // 更新当前选中
+  currentRange = range;
+  setActiveButton(range);
+
+  // 显示 loading（同时重置汇总行与表格，避免残留上一面板数据）
+  window.QoderRenderer.showLoading('加载中…');
+  setButtonsDisabled(true);
+
+  try {
+    let items, dayTotals, isComplete;
+
+    // "今天"不缓存，其他面板先查缓存
+    if (range !== 'today') {
+      const cached = await getCache('tokenhub', range);
+      if (cached && cached.aggregated) {
+        // 竞态保护：缓存读取期间用户可能已切换（generation 已推进）
+        if (!isLatestTokenHubGeneration(generation)) {
+          return;
+        }
+        // 缓存命中：并行拉取额度接口（配额卡片 + modeMap），复用缓存数据渲染
+        const modeMapPromise = loadTokenHubQuota(Promise.resolve({
+          items: cached.items,
+          dayTotals: cached.dayTotals,
+          isComplete: cached.isComplete
+        }));
+        const modeMap = await modeMapPromise;
+        if (!isLatestTokenHubGeneration(generation)) {
+          return;
+        }
+        const aggregated = window.TokenHubAggregator.tokenhubAggregate(
+          cached.items, modeMap
+        );
+        window.TokenHubRenderer.renderTokenHubDayTotals(
+          window.TokenHubAggregator.tokenhubFilterDayTotals(cached.dayTotals, range)
+        );
+        window.TokenHubRenderer.renderTokenHubTable(aggregated, cached.isComplete, range);
+        return;
+      }
+    }
+
+    // 经 background 拉取当前周期全量明细（cursor 分页循环在 worker 内执行）
+    // 注意：进度回调无法跨 message channel 传递，loading 文案不再显示已加载条数
+    const usageResultPromise = requestTokenHub('tokenhub-usage');
+
+    // 并行拉取额度接口（配额卡片 + modeMap 模型名映射，不缓存），
+    // 并把 usage 结果 Promise 传给配额规划复用（避免重复全量请求）
+    const modeMapPromise = loadTokenHubQuota(usageResultPromise);
+
+    const result = await usageResultPromise;
+
+    // 竞态保护：响应返回时若 generation 已推进（用户切换了时间范围/视图），
+    // 静默丢弃本次结果（AbortSignal 无法跨 channel 传递，用 generation 替代）
+    if (!isLatestTokenHubGeneration(generation)) {
+      return;
+    }
+
+    items = result.items;
+    dayTotals = result.dayTotals;
+    isComplete = result.isComplete;
+
+    // 等待额度接口返回 modeMap（配额卡片已由 loadTokenHubQuota 渲染）
+    const modeMap = await modeMapPromise;
+
+    // 本地按时间范围过滤（chargedAt）
+    const filteredItems = window.TokenHubAggregator.tokenhubFilterByRange(items, range);
+    const filteredDayTotals = window.TokenHubAggregator.tokenhubFilterDayTotals(dayTotals, range);
+
+    // 聚合数据（modeMap 解析模型名：modeCode 命中映射用具体模型名，未命中回退 appName）
+    const aggregated = window.TokenHubAggregator.tokenhubAggregate(filteredItems, modeMap);
+
+    // 渲染 dayTotals 周期汇总子行（配额卡片下方）+ 表格
+    window.TokenHubRenderer.renderTokenHubDayTotals(filteredDayTotals);
+    window.TokenHubRenderer.renderTokenHubTable(aggregated, isComplete, range);
+
+    // 写入缓存（"今天"不缓存）
+    if (range !== 'today') {
+      await setCache('tokenhub', range, { items, dayTotals, isComplete, aggregated });
+    }
+
+  } catch (err) {
+    // 如果是 AbortError（用户主动取消），不显示错误
+    if (err.message && (err.message.includes('取消') || err.name === 'AbortError')) {
+      return;
+    }
+
+    // 竞态保护：错误返回时若 generation 已推进，静默丢弃（新加载会接管 UI）
+    if (!isLatestTokenHubGeneration(generation)) {
+      return;
+    }
+
+    // 显示错误（登录过期时附带"去登录"按钮，跳转 TokenHub 登录页）
+    window.QoderRenderer.showError(err.message || '未知错误', isAuthError(err));
+  } finally {
+    // 仅当本次加载仍是最新时才恢复按钮（旧加载不覆盖新加载的禁用状态）
+    if (isLatestTokenHubGeneration(generation)) {
+      setButtonsDisabled(false);
+    }
   }
 }
 
@@ -315,6 +723,7 @@ async function loadData(range) {
 function initPopup() {
   // 初始化 renderer
   window.QoderRenderer.initRenderer();
+  window.TokenHubRenderer.initTokenHubRenderer();
 
   // 获取所有时间范围按钮
   rangeButtons = Array.from(document.querySelectorAll('.range-btn'));
@@ -328,6 +737,14 @@ function initPopup() {
     });
   });
 
+  // 获取并绑定视图切换 tab 按钮（Qoder | TokenHub）
+  viewTabButtons = Array.from(document.querySelectorAll('.view-tab'));
+  viewTabButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      switchView(btn.dataset.view);
+    });
+  });
+
   // 绑定重试按钮
   const retryBtn = document.getElementById('retryBtn');
   if (retryBtn) {
@@ -336,13 +753,13 @@ function initPopup() {
     });
   }
 
-  // 绑定"去登录"按钮（登录过期时显示）
+  // 绑定"去登录"按钮（登录过期时显示，按视图跳转）
   const loginBtn = document.getElementById('loginBtn');
   if (loginBtn) {
     loginBtn.addEventListener('click', openLoginPage);
   }
 
-  // 默认加载"今天"数据
+  // 默认加载"今天"数据（Qoder 视图）
   loadData('today');
 
   // 并行加载配额卡片（不阻塞主表格）

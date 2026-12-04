@@ -75,6 +75,9 @@ function hideAllStates() {
 /**
  * 显示 loading 状态
  *
+ * 同时重置汇总统计行与表格区域，避免切换时间范围/视图时残留
+ * 上一面板的数据（loading 中仍显示旧汇总的问题）。
+ *
  * @param {string} [text='加载中…'] - loading 提示文字
  * @param {number} [loadedCount] - 已加载条数（可选，用于进度提示）
  */
@@ -87,6 +90,17 @@ function showLoading(text, loadedCount) {
   } else {
     dom.loadingText.textContent = loadedCount ? `加载中…（已加载 ${loadedCount} 条）` : '加载中…';
   }
+
+  // 重置汇总统计行（总积分/总花费/总调用/日均），避免残留上一面板数据
+  dom.totalCredits.textContent = '—';
+  dom.totalCost.textContent = '—';
+  dom.totalCalls.textContent = '—';
+  dom.dailyAvgCredits.textContent = '—';
+  dom.dailyAvgCost.textContent = '—';
+  dom.dailyAvgCalls.textContent = '—';
+
+  // 清空表格内容（表格容器已由 hideAllStates 隐藏）
+  dom.tableBody.innerHTML = '';
 }
 
 /**

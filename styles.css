@@ -1,6 +1,6 @@
 /* ============================================================
  * Qoder 积分用量插件 · 样式表
- * 黑白简洁配色风格
+ * 极简黑白 + 品牌色点缀（方案 B）
  * ============================================================ */
 
 /* ---------- 全局重置 ---------- */
@@ -27,12 +27,15 @@ body {
   flex-direction: column;
 }
 
-/* ---------- 标题栏 ---------- */
+/* ---------- 标题栏（深炭黑，品牌色仅点缀关键元素） ---------- */
 .header {
   flex-shrink: 0;
   padding: 10px 16px;
-  background: #4b9a40;
+  background: #232323;
   color: #fff;
+  display: flex;
+  align-items: center;
+  gap: 16px;
 }
 
 .header__title {
@@ -41,31 +44,68 @@ body {
   letter-spacing: 0.3px;
 }
 
-/* ---------- 时间范围按钮组（黑白配色） ---------- */
+/* ---------- 视图切换 tab（Qoder | TokenHub，标题栏中间偏左） ---------- */
+.view-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 12px; /* 中间偏左位置 */
+}
+
+.view-tab {
+  padding: 3px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 12px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.view-tab:hover {
+  border-color: #fff;
+  color: #fff;
+}
+
+.view-tab--active {
+  background: #fff;
+  border-color: #fff;
+  color: #232323;
+}
+
+.view-tabs__divider {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* ---------- 时间范围按钮组（极简黑白 + 品牌绿选中态） ---------- */
 .range-bar {
   flex-shrink: 0;
   display: flex;
   gap: 6px;
   padding: 8px 16px;
-  background: #f5f5f5;
-  border-bottom: 1px solid #e0e0e0;
+  background: #fafafa;
+  border-bottom: 1px solid #e8e8e8;
 }
 
 .range-btn {
   flex: 1;
   padding: 6px 0;
-  border: 1px solid #d0d0d0;
+  border: 1px solid #d6d6d6;
   border-radius: 6px;
   background: #fff;
-  color: #666;
+  color: #555;
   font-size: 12px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .range-btn:hover {
-  border-color: #333;
-  color: #333;
+  border-color: #444;
+  color: #444;
 }
 
 .range-btn--active:hover {
@@ -73,8 +113,8 @@ body {
 }
 
 .range-btn--active {
-  background: #4b9a40;
-  border-color: #4b9a40;
+  background: #3a8a3d;
+  border-color: #3a8a3d;
   color: #fff;
   font-weight: 600;
 }
@@ -84,12 +124,12 @@ body {
   cursor: not-allowed;
 }
 
-/* ---------- 配额卡片（当前周期使用量与余量） ---------- */
+/* ---------- 配额卡片（当前周期使用量与余量，纯白底去色块） ---------- */
 .quota-card {
   flex-shrink: 0;
   padding: 8px 16px 10px;
-  background: #f0f9ee;
-  border-bottom: 1px solid #e0e0e0;
+  background: #ffffff;
+  border-bottom: 1px solid #e8e8e8;
 }
 
 /* 标题行：左侧标题 + 右上角剩余日均可用 */
@@ -111,7 +151,7 @@ body {
 
 .quota-card__daily-label {
   font-size: 10px;
-  color: #999;
+  color: #9a9a9a;
 }
 
 .quota-card__daily strong {
@@ -123,24 +163,24 @@ body {
 
 .quota-card__daily-unit {
   font-size: 10px;
-  color: #999;
+  color: #9a9a9a;
 }
 
-/* 日均可用分级配色（<300 红 / 300-700 橙 / >700 绿） */
-.quota-card__daily--low strong { color: #e74c3c; }
-.quota-card__daily--mid strong { color: #e67e22; }
-.quota-card__daily--high strong { color: #4b9a40; }
+/* 日均可用分级配色（<300 砖红 / 300-700 赭石 / >700 品牌绿，警示色压暗） */
+.quota-card__daily--low strong { color: #cc3d3d; }
+.quota-card__daily--mid strong { color: #c87f1a; }
+.quota-card__daily--high strong { color: #3a8a3d; }
 
 .quota-card__title {
   font-size: 11px;
   font-weight: 600;
-  color: #3d8335;
+  color: #1a1a1a;
   letter-spacing: 0.3px;
 }
 
 .quota-card__unit {
   font-weight: 400;
-  color: #999;
+  color: #9a9a9a;
   margin-left: 4px;
 }
 
@@ -159,7 +199,7 @@ body {
 }
 
 .quota-stat__label {
-  color: #999;
+  color: #9a9a9a;
 }
 
 .quota-stat strong {
@@ -174,9 +214,9 @@ body {
   font-size: 12px;
 }
 
-/* 剩余量高亮（绿色主题色） */
+/* 剩余量高亮（品牌绿点缀） */
 .quota-stat__remaining {
-  color: #4b9a40;
+  color: #3a8a3d;
 }
 
 /* 进度条 */
@@ -184,54 +224,106 @@ body {
   width: 100%;
   height: 6px;
   border-radius: 3px;
-  background: #e6e6e6;
+  background: #ececec;
   overflow: hidden;
 }
 
 .quota-progress__bar {
   height: 100%;
   border-radius: 3px;
-  background: #4b9a40;
+  background: #3a8a3d;
   transition: width 0.3s ease;
 }
 
-/* 使用率 >= 80% 时进度条转警示色 */
+/* 使用率 >= 80% 时进度条转警示色（赭石，压暗） */
 .quota-progress__bar--warn {
-  background: #e67e22;
+  background: #c87f1a;
 }
 
 /* 每日可用规划文案 */
 .quota-card__plan {
   margin-top: 6px;
   font-size: 11px;
-  color: #666;
+  color: #555;
   line-height: 1.5;
 }
 
-/* 剩余日均可用积分加粗高亮（<300 红 / 300-700 橙 / >700 绿） */
+/* 剩余日均可用积分加粗高亮（<300 砖红 / 300-700 赭石 / >700 品牌绿） */
 .quota-plan__value--low {
-  color: #e74c3c;
+  color: #cc3d3d;
   font-weight: 700;
 }
 
 .quota-plan__value--mid {
-  color: #e67e22;
+  color: #c87f1a;
   font-weight: 700;
 }
 
 .quota-plan__value--high {
-  color: #4b9a40;
+  color: #3a8a3d;
   font-weight: 700;
 }
 
-/* ---------- 去登录按钮 ---------- */
+/* ---------- TokenHub 配额卡片（productivity 配额 + dayTotals 汇总，纯白底） ---------- */
+.quota-card--tokenhub {
+  background: #ffffff;
+}
+
+.quota-card__title--tokenhub {
+  color: #2563a8;
+}
+
+/* TokenHub 剩余量高亮（品牌蓝点缀） */
+.quota-card--tokenhub .quota-stat__remaining {
+  color: #2563a8;
+}
+
+/* TokenHub 进度条（品牌蓝，≥80% 转赭石警示色复用现有 warn 类） */
+.quota-progress__bar--tokenhub {
+  background: #2563a8;
+}
+
+.quota-progress__bar--tokenhub.quota-progress__bar--warn {
+  background: #c87f1a;
+}
+
+/* TokenHub 剩余日均可用分级配色（<300 砖红 / 300-700 赭石 / >700 品牌绿，复用现有类） */
+/* dayTotals 周期汇总子行（配额卡片下方，弱化展示） */
+.quota-card__stats--daytotals {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #dcdcdc;
+}
+
+.quota-card__stats--daytotals .quota-stat__label {
+  color: #9a9a9a;
+}
+
+.quota-card__stats--daytotals .quota-stat strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: #555;
+}
+
+/* ---------- TokenHub 视图：隐藏花费相关列与汇总项 ---------- */
+/* 表格花费两列（$ 与 ¥）整体隐藏，保持其余列结构一致 */
+body.view--tokenhub .col-cost,
+body.view--tokenhub .col-cost-cny {
+  display: none;
+}
+
+/* 汇总行花费项隐藏（总花费 / 日均花费） */
+body.view--tokenhub .summary-item--cost {
+  display: none;
+}
+/* ---------- 去登录按钮（品牌绿点缀） ---------- */
 .btn-login {
   margin-top: 8px;
   margin-left: 8px;
   padding: 6px 20px;
-  border: 1px solid #4b9a40;
+  border: 1px solid #3a8a3d;
   border-radius: 6px;
-  background: #4b9a40;
+  background: #3a8a3d;
   color: #fff;
   font-size: 12px;
   font-weight: 600;
@@ -240,19 +332,19 @@ body {
 }
 
 .btn-login:hover {
-  background: #3d8335;
-  border-color: #3d8335;
+  background: #2f7a32;
+  border-color: #2f7a32;
 }
 
-/* ---------- 汇总行 ---------- */
+/* ---------- 汇总行（纯白底） ---------- */
 .summary-bar {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding: 8px 16px;
-  background: #f0f9ee;
-  border-bottom: 1px solid #e0e0e0;
+  background: #ffffff;
+  border-bottom: 1px solid #e8e8e8;
 }
 
 .summary-row {
@@ -266,7 +358,7 @@ body {
   gap: 6px;
   width: 180px;
   font-size: 12px;
-  color: #999;
+  color: #9a9a9a;
 }
 
 .summary-label {
@@ -302,12 +394,12 @@ body {
 
 .state__text {
   font-size: 12px;
-  color: #999;
+  color: #9a9a9a;
   margin-top: 8px;
 }
 
 .state--error .state__text {
-  color: #e74c3c;
+  color: #cc3d3d;
 }
 
 /* ---------- Loading Spinner ---------- */
@@ -315,7 +407,7 @@ body {
   width: 24px;
   height: 24px;
   border: 2px solid #eee;
-  border-top-color: #4b9a40;
+  border-top-color: #3a8a3d;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -324,13 +416,13 @@ body {
   to { transform: rotate(360deg); }
 }
 
-/* ---------- 重试按钮 ---------- */
+/* ---------- 重试按钮（品牌绿点缀） ---------- */
 .btn-retry {
   margin-top: 12px;
   padding: 6px 20px;
   border: none;
   border-radius: 6px;
-  background: #4b9a40;
+  background: #3a8a3d;
   color: #fff;
   font-size: 12px;
   cursor: pointer;
@@ -338,7 +430,7 @@ body {
 }
 
 .btn-retry:hover {
-  background: #3d8335;
+  background: #2f7a32;
 }
 
 /* ---------- 表格 ---------- */
@@ -359,20 +451,20 @@ body {
   padding: 8px 6px;
   text-align: left;
   font-weight: 600;
-  color: #666;
-  background: #f5f5f5;
-  border-bottom: 1px solid #e0e0e0;
+  color: #555;
+  background: #fafafa;
+  border-bottom: 1px solid #e8e8e8;
   white-space: nowrap;
 }
 
 .data-table td {
   padding: 6px;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid #f2f2f2;
   white-space: nowrap;
 }
 
 .data-table tr:hover td {
-  background: #f9f9f9;
+  background: #fafafa;
 }
 
 /* 列宽 */
@@ -392,30 +484,30 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- 分区标题行 ---------- */
+/* ---------- 分区标题行（纯白底，深灰文字） ---------- */
 .row-section {
-  background: #f0f9ee;
+  background: #ffffff;
 }
 
 .row-section td {
   padding: 5px 8px;
   font-weight: 600;
   font-size: 11px;
-  color: #3d8335;
-  border-bottom: 1px solid #e0e0e0;
+  color: #2f2f2f;
+  border-bottom: 1px solid #e8e8e8;
 }
 
 .row-section--not-charged td {
-  color: #999;
+  color: #9a9a9a;
 }
 
 /* ---------- 每天小计行 ---------- */
 .row-subtotal td {
-  background: #f0f9ee;
+  background: #fafafa;
   font-weight: 600;
   color: #1a1a1a;
-  border-top: 1px solid #e0e0e0;
-  border-bottom: 1px solid #e0e0e0;
+  border-top: 1px solid #e8e8e8;
+  border-bottom: 1px solid #e8e8e8;
 }
 
 /* ---------- 滚动条美化 ---------- */

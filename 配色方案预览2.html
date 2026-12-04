@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>UI 配色方案对比 · D / E / F</title>
+<style>
+/* ============================================================
+ * 配色方案预览页 2（独立文件，不影响插件本身）
+ * 方向：简洁 · 克制 · 高级感
+ * D 石墨极简（单色灰阶 + 一处品牌色）
+ * E 暖沙纸感（暖中性底 + 深棕强调）
+ * F 午夜蓝调（深蓝标题 + 冷静蓝灰，金融终端质感）
+ * ============================================================ */
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+  color: #1a1a1a;
+  background: #eceff3;
+  padding: 24px;
+}
+
+.page-title {
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.page-sub {
+  text-align: center;
+  font-size: 12px;
+  color: #888;
+  margin-bottom: 24px;
+}
+
+.schemes {
+  display: flex;
+  gap: 24px;
+  justify-content: center;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.scheme {
+  width: 600px;
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+  overflow: hidden;
+}
+
+.scheme__head {
+  padding: 12px 16px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.scheme__name { font-size: 15px; font-weight: 700; }
+.scheme__desc { font-size: 11px; color: #999; }
+
+/* 每个方案内的 popup 预览体 */
+.mock {
+  width: 100%;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: 460px;
+}
+
+.mock .content { overflow-y: auto; }
+
+/* ---------- 通用结构样式（三方案共用，颜色由各方案变量控制） ---------- */
+.header {
+  padding: 10px 16px;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-shrink: 0;
+}
+.header__title { font-size: 14px; font-weight: 600; letter-spacing: 0.3px; }
+
+.view-tabs { display: flex; align-items: center; gap: 8px; margin-left: 12px; }
+.view-tab {
+  padding: 3px 12px;
+  border: 1px solid rgba(255,255,255,0.4);
+  border-radius: 12px;
+  background: transparent;
+  color: rgba(255,255,255,0.85);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.view-tab--active { background: #fff; border-color: #fff; }
+.view-tabs__divider { color: rgba(255,255,255,0.4); font-size: 12px; }
+
+.range-bar {
+  flex-shrink: 0;
+  display: flex;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.range-btn {
+  flex: 1;
+  padding: 6px 0;
+  border: 1px solid var(--btn-border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.range-btn--active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.quota-card {
+  flex-shrink: 0;
+  padding: 8px 16px 10px;
+  background: var(--card-bg);
+  border-bottom: 1px solid var(--line);
+}
+.quota-card__title-row {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px; margin-bottom: 6px;
+}
+.quota-card__daily { display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.quota-card__daily-label { font-size: 10px; color: var(--text-3); }
+.quota-card__daily strong {
+  font-size: 22px; font-weight: 800; line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.quota-card__daily-unit { font-size: 10px; color: var(--text-3); }
+.quota-card__title { font-size: 11px; font-weight: 600; letter-spacing: 0.3px; }
+.quota-card__unit { font-weight: 400; color: var(--text-3); margin-left: 4px; }
+.quota-card__stats { display: flex; align-items: baseline; gap: 14px; margin-bottom: 6px; }
+.quota-stat { display: flex; align-items: baseline; gap: 4px; font-size: 12px; }
+.quota-stat__label { color: var(--text-3); }
+.quota-stat strong {
+  color: var(--text-1); font-size: 14px; font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.quota-stat__divider { color: #ccc; font-size: 12px; }
+.quota-stat__remaining { color: var(--accent); }
+.quota-progress {
+  width: 100%; height: 6px; border-radius: 3px;
+  background: var(--track); overflow: hidden;
+}
+.quota-progress__bar {
+  height: 100%; border-radius: 3px; background: var(--accent);
+  transition: width 0.3s ease;
+}
+.quota-card__plan { margin-top: 6px; font-size: 11px; color: var(--text-2); line-height: 1.5; }
+.quota-plan__value { font-weight: 700; }
+
+.quota-card__stats--daytotals {
+  margin-top: 8px; padding-top: 6px;
+  border-top: 1px dashed var(--dash);
+}
+.quota-card__stats--daytotals .quota-stat__label { color: var(--text-3); }
+.quota-card__stats--daytotals .quota-stat strong {
+  font-size: 12px; font-weight: 600; color: var(--text-2);
+}
+
+.summary-bar {
+  flex-shrink: 0;
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 8px 16px;
+  background: var(--card-bg);
+  border-bottom: 1px solid var(--line);
+}
+.summary-row { display: flex; gap: 24px; }
+.summary-item {
+  display: flex; align-items: baseline; gap: 6px;
+  width: 180px; font-size: 12px; color: var(--text-3);
+}
+.summary-label { width: 72px; flex-shrink: 0; text-align: right; }
+.summary-item strong {
+  color: var(--text-1); font-size: 14px; font-weight: 700; min-width: 100px;
+}
+
+.content { flex: 1; overflow-y: auto; position: relative; }
+
+.data-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.data-table thead { position: sticky; top: 0; z-index: 10; background: #fff; }
+.data-table th {
+  padding: 8px 6px; text-align: left; font-weight: 600;
+  color: var(--text-2); background: var(--thead-bg);
+  border-bottom: 1px solid var(--line); white-space: nowrap;
+}
+.data-table td {
+  padding: 6px; border-bottom: 1px solid var(--row-line); white-space: nowrap;
+}
+.data-table tr:hover td { background: var(--hover); }
+.col-date { width: 90px; }
+.col-model { width: auto; }
+.col-credits, .col-cost, .col-cost-cny, .col-calls { text-align: right; }
+.col-credits { width: 70px; }
+.col-cost { width: 70px; }
+.col-cost-cny { width: 80px; }
+.col-calls { width: 60px; }
+.data-table td.col-credits, .data-table td.col-cost,
+.data-table td.col-cost-cny, .data-table td.col-calls {
+  font-variant-numeric: tabular-nums;
+}
+
+.row-section td {
+  padding: 5px 8px; font-weight: 600; font-size: 11px;
+  color: var(--text-2); background: var(--card-bg);
+  border-bottom: 1px solid var(--line);
+  letter-spacing: 0.5px;
+}
+.row-section--not-charged td { color: var(--text-3); }
+.row-subtotal td {
+  background: var(--card-bg); font-weight: 600; color: var(--text-1);
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+}
+
+/* TokenHub 视图隐藏花费列 */
+body.view--tokenhub .col-cost, body.view--tokenhub .col-cost-cny { display: none; }
+body.view--tokenhub .summary-item--cost { display: none; }
+
+/* ============================================================
+ * 方案 D · 石墨极简
+ * 近黑石墨标题栏 + 纯白底 + 灰阶层次
+ * 唯一彩色：Qoder 石墨蓝 / TokenHub 钢青，只出现在关键数字
+ * ============================================================ */
+.scheme--d .mock {
+  --accent: #37474f;        /* Qoder 强调：石墨蓝 */
+  --accent-th: #455a64;     /* TokenHub 强调：钢青 */
+  --header-bg: #212121;     /* 标题栏：近黑石墨 */
+  --card-bg: #fafafa;
+  --thead-bg: #f7f7f7;
+  --line: #e5e5e5;
+  --row-line: #f0f0f0;
+  --dash: #dcdcdc;
+  --track: #eaeaea;
+  --hover: #f9f9f9;
+  --btn-border: #d4d4d4;
+  --text-1: #1c1c1c;
+  --text-2: #515151;
+  --text-3: #8f8f8f;
+}
+.scheme--d .header { background: var(--header-bg); }
+.scheme--d .view-tab--active { color: #212121; }
+.scheme--d .quota-card__title { color: #1c1c1c; }
+.scheme--d .quota-card__daily--mid strong { color: #a86e14; }
+.scheme--d .quota-plan__value--mid { color: #a86e14; }
+.scheme--d .quota-card__daily--high strong { color: #37474f; }
+.scheme--d .quota-plan__value--high { color: #37474f; }
+.scheme--d .quota-card__daily--low strong,
+.scheme--d .quota-plan__value--low { color: #a83a2e; }
+.scheme--d .quota-card--tokenhub .quota-stat__remaining { color: #455a64; }
+.scheme--d .quota-progress__bar--tokenhub { background: #455a64; }
+.scheme--d .range-btn--active { background: #212121; border-color: #212121; }
+
+/* ============================================================
+ * 方案 E · 暖沙纸感
+ * 深咖啡标题栏 + 暖沙色底 + 深棕强调
+ * 纸质书卷气，暖而不腻
+ * ============================================================ */
+.scheme--e .mock {
+  --accent: #8a5a2b;        /* Qoder 强调：深棕 */
+  --accent-th: #6b5b45;     /* TokenHub 强调：暖灰棕 */
+  --header-bg: #3e2f23;     /* 标题栏：深咖啡 */
+  --card-bg: #f7f3ec;       /* 卡片底：暖沙白 */
+  --thead-bg: #f5f1e9;
+  --line: #e6dfd3;
+  --row-line: #f0ebe2;
+  --dash: #ddd3c2;
+  --track: #e9e2d6;
+  --hover: #faf7f1;
+  --btn-border: #d8cfbe;
+  --text-1: #2b2620;
+  --text-2: #5c5347;
+  --text-3: #94897a;
+}
+.scheme--e .header { background: var(--header-bg); }
+.scheme--e .view-tab--active { color: #3e2f23; }
+.scheme--e .quota-card__title { color: #2b2620; }
+.scheme--e .quota-card__daily--mid strong { color: #a86e14; }
+.scheme--e .quota-plan__value--mid { color: #a86e14; }
+.scheme--e .quota-card__daily--high strong { color: #8a5a2b; }
+.scheme--e .quota-plan__value--high { color: #8a5a2b; }
+.scheme--e .quota-card__daily--low strong,
+.scheme--e .quota-plan__value--low { color: #a83a2e; }
+.scheme--e .quota-card--tokenhub .quota-stat__remaining { color: #6b5b45; }
+.scheme--e .quota-progress__bar--tokenhub { background: #6b5b45; }
+.scheme--e .range-btn--active { background: #3e2f23; border-color: #3e2f23; }
+
+/* ============================================================
+ * 方案 F · 午夜蓝调
+ * 深藏青标题栏 + 冷白底 + 藏蓝强调
+ * 金融终端质感，冷静克制
+ * ============================================================ */
+.scheme--f .mock {
+  --accent: #1f3a5f;        /* Qoder 强调：藏蓝 */
+  --accent-th: #2c4a6e;     /* TokenHub 强调：钢蓝 */
+  --header-bg: #101f33;     /* 标题栏：深藏青 */
+  --card-bg: #f4f6f9;
+  --thead-bg: #f2f4f7;
+  --line: #e1e6ec;
+  --row-line: #eef1f5;
+  --dash: #d3dbe5;
+  --track: #e8ecf1;
+  --hover: #f8fafc;
+  --btn-border: #cdd6e0;
+  --text-1: #1a2430;
+  --text-2: #4a5a6a;
+  --text-3: #8494a5;
+}
+.scheme--f .header { background: var(--header-bg); }
+.scheme--f .view-tab--active { color: #101f33; }
+.scheme--f .quota-card__title { color: #1a2430; }
+.scheme--f .quota-card__daily--mid strong { color: #a86e14; }
+.scheme--f .quota-plan__value--mid { color: #a86e14; }
+.scheme--f .quota-card__daily--high strong { color: #1f3a5f; }
+.scheme--f .quota-plan__value--high { color: #1f3a5f; }
+.scheme--f .quota-card__daily--low strong,
+.scheme--f .quota-plan__value--low { color: #a83a2e; }
+.scheme--f .quota-card--tokenhub .quota-stat__remaining { color: #2c4a6e; }
+.scheme--f .quota-progress__bar--tokenhub { background: #2c4a6e; }
+.scheme--f .range-btn--active { background: #101f33; border-color: #101f33; }
+</style>
+</head>
+<body>
+
+<h1 class="page-title">UI 配色方案对比 · 第二轮</h1>
+<p class="page-sub">方向：简洁 · 克制 · 高级感 · 每个方案内可点击 Qoder / TokenHub 切换视图</p>
+
+<div class="schemes">
+
+  <!-- ================= 方案 D ================= -->
+  <div class="scheme scheme--d">
+    <div class="scheme__head">
+      <span class="scheme__name">方案 D · 石墨极简</span>
+      <span class="scheme__desc">近黑石墨标题栏 + 纯白底，灰阶层次，彩色只出现在关键数字</span>
+    </div>
+    <div class="mock" id="mockD">
+      <header class="header">
+        <h1 class="header__title">积分用量</h1>
+        <nav class="view-tabs">
+          <button class="view-tab view-tab--active" data-mock="D" data-view="qoder">Qoder</button>
+          <span class="view-tabs__divider">|</span>
+          <button class="view-tab" data-mock="D" data-view="tokenhub">TokenHub</button>
+        </nav>
+      </header>
+
+      <section class="quota-card" data-mock="D" data-view="qoder">
+        <div class="quota-card__title-row">
+          <div class="quota-card__title">本周期配额<span class="quota-card__unit">（单位：credits）</span></div>
+          <div class="quota-card__daily quota-card__daily--high">
+            <span class="quota-card__daily-label">剩余日均可用</span>
+            <strong>987</strong>
+            <span class="quota-card__daily-unit">积分</span>
+          </div>
+        </div>
+        <div class="quota-card__stats">
+          <span class="quota-stat"><span class="quota-stat__label">已用</span><strong>1,248</strong></span>
+          <span class="quota-stat quota-stat__divider">/</span>
+          <span class="quota-stat"><span class="quota-stat__label">总量</span><strong>20,000</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">剩余</span><strong class="quota-stat__remaining">18,752</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">使用率</span><strong>6.0%</strong></span>
+        </div>
+        <div class="quota-progress"><div class="quota-progress__bar" style="width:6%"></div></div>
+        <p class="quota-card__plan">按当前用量（日均 317），积分足够用到重置日（2026-12-23），剩余日均可用 <span class="quota-plan__value quota-plan__value--high">987</span> 积分，可适当多用高倍率模型</p>
+      </section>
+
+      <section class="quota-card quota-card--tokenhub" data-mock="D" data-view="tokenhub" style="display:none;">
+        <div class="quota-card__title-row">
+          <div class="quota-card__title">本周期配额<span class="quota-card__unit">（TokenHub）</span></div>
+          <div class="quota-card__daily quota-card__daily--mid">
+            <span class="quota-card__daily-label">剩余日均可用</span>
+            <strong>315.1</strong>
+            <span class="quota-card__daily-unit">积分</span>
+          </div>
+        </div>
+        <div class="quota-card__stats">
+          <span class="quota-stat"><span class="quota-stat__label">已用</span><strong>13.46</strong></span>
+          <span class="quota-stat quota-stat__divider">/</span>
+          <span class="quota-stat"><span class="quota-stat__label">总量</span><strong>6,000</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">剩余</span><strong class="quota-stat__remaining">5,986.54</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">使用率</span><strong>0.2%</strong></span>
+        </div>
+        <div class="quota-progress"><div class="quota-progress__bar quota-progress__bar--tokenhub" style="width:0.2%"></div></div>
+        <p class="quota-card__plan">按当前用量（日均 6.73），积分足够用到重置日（2026-12-23），剩余日均可用 <span class="quota-plan__value quota-plan__value--mid">315.1</span> 积分，可适当多用高倍率模型</p>
+        <div class="quota-card__stats quota-card__stats--daytotals">
+          <span class="quota-stat"><span class="quota-stat__label">周期总积分</span><strong>13.46</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">周期总调用</span><strong>29</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">活跃天数</span><strong>2</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">单日峰值</span><strong>9.17</strong></span>
+        </div>
+      </section>
+
+      <nav class="range-bar">
+        <button class="range-btn range-btn--active">今天</button>
+        <button class="range-btn">昨天</button>
+        <button class="range-btn">近7天</button>
+        <button class="range-btn">近30天</button>
+      </nav>
+
+      <section class="summary-bar">
+        <div class="summary-row">
+          <span class="summary-item"><span class="summary-label">总积分</span><strong>31</strong></span>
+          <span class="summary-item summary-item--cost"><span class="summary-label">总花费</span><strong>$0.33</strong></span>
+          <span class="summary-item"><span class="summary-label">总调用</span><strong>24</strong></span>
+        </div>
+      </section>
+
+      <main class="content">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th class="col-date">日期</th><th class="col-model">模型类别</th>
+              <th class="col-credits">积分</th><th class="col-cost">花费</th>
+              <th class="col-cost-cny">花费(¥)</th><th class="col-calls">调用次数</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="row-section"><td colspan="6">Charged</td></tr>
+            <tr><td class="col-date">2026-12-04</td><td class="col-model">DeepSeek-Flash</td><td class="col-credits">28</td><td class="col-cost">$0.33</td><td class="col-cost-cny">¥2.38</td><td class="col-calls">12</td></tr>
+            <tr class="row-section row-section--not-charged"><td colspan="6">Not Charged</td></tr>
+            <tr><td class="col-date">2026-12-04</td><td class="col-model">DeepSeek-Flash</td><td class="col-credits">2</td><td class="col-cost">$0.00</td><td class="col-cost-cny">¥0.00</td><td class="col-calls">12</td></tr>
+            <tr class="row-subtotal"><td class="col-date">2026-12-04</td><td class="col-model"><em>小计</em></td><td class="col-credits">31</td><td class="col-cost">$0.33</td><td class="col-cost-cny">¥2.38</td><td class="col-calls">24</td></tr>
+            <tr class="row-section"><td colspan="6">Charged</td></tr>
+            <tr><td class="col-date">2026-12-03</td><td class="col-model">DeepSeek-Flash</td><td class="col-credits">26</td><td class="col-cost">$0.31</td><td class="col-cost-cny">¥2.24</td><td class="col-calls">11</td></tr>
+            <tr class="row-subtotal"><td class="col-date">2026-12-03</td><td class="col-model"><em>小计</em></td><td class="col-credits">26</td><td class="col-cost">$0.31</td><td class="col-cost-cny">¥2.24</td><td class="col-calls">11</td></tr>
+          </tbody>
+        </table>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= 方案 E ================= -->
+  <div class="scheme scheme--e">
+    <div class="scheme__head">
+      <span class="scheme__name">方案 E · 暖沙纸感</span>
+      <span class="scheme__desc">深咖啡标题栏 + 暖沙白底 + 深棕强调，纸质感书卷气</span>
+    </div>
+    <div class="mock" id="mockE">
+      <header class="header">
+        <h1 class="header__title">积分用量</h1>
+        <nav class="view-tabs">
+          <button class="view-tab view-tab--active" data-mock="E" data-view="qoder">Qoder</button>
+          <span class="view-tabs__divider">|</span>
+          <button class="view-tab" data-mock="E" data-view="tokenhub">TokenHub</button>
+        </nav>
+      </header>
+
+      <section class="quota-card" data-mock="E" data-view="qoder">
+        <div class="quota-card__title-row">
+          <div class="quota-card__title">本周期配额<span class="quota-card__unit">（单位：credits）</span></div>
+          <div class="quota-card__daily quota-card__daily--high">
+            <span class="quota-card__daily-label">剩余日均可用</span>
+            <strong>987</strong>
+            <span class="quota-card__daily-unit">积分</span>
+          </div>
+        </div>
+        <div class="quota-card__stats">
+          <span class="quota-stat"><span class="quota-stat__label">已用</span><strong>1,248</strong></span>
+          <span class="quota-stat quota-stat__divider">/</span>
+          <span class="quota-stat"><span class="quota-stat__label">总量</span><strong>20,000</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">剩余</span><strong class="quota-stat__remaining">18,752</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">使用率</span><strong>6.0%</strong></span>
+        </div>
+        <div class="quota-progress"><div class="quota-progress__bar" style="width:6%"></div></div>
+        <p class="quota-card__plan">按当前用量（日均 317），积分足够用到重置日（2026-12-23），剩余日均可用 <span class="quota-plan__value quota-plan__value--high">987</span> 积分，可适当多用高倍率模型</p>
+      </section>
+
+      <section class="quota-card quota-card--tokenhub" data-mock="E" data-view="tokenhub" style="display:none;">
+        <div class="quota-card__title-row">
+          <div class="quota-card__title">本周期配额<span class="quota-card__unit">（TokenHub）</span></div>
+          <div class="quota-card__daily quota-card__daily--mid">
+            <span class="quota-card__daily-label">剩余日均可用</span>
+            <strong>315.1</strong>
+            <span class="quota-card__daily-unit">积分</span>
+          </div>
+        </div>
+        <div class="quota-card__stats">
+          <span class="quota-stat"><span class="quota-stat__label">已用</span><strong>13.46</strong></span>
+          <span class="quota-stat quota-stat__divider">/</span>
+          <span class="quota-stat"><span class="quota-stat__label">总量</span><strong>6,000</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">剩余</span><strong class="quota-stat__remaining">5,986.54</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">使用率</span><strong>0.2%</strong></span>
+        </div>
+        <div class="quota-progress"><div class="quota-progress__bar quota-progress__bar--tokenhub" style="width:0.2%"></div></div>
+        <p class="quota-card__plan">按当前用量（日均 6.73），积分足够用到重置日（2026-12-23），剩余日均可用 <span class="quota-plan__value quota-plan__value--mid">315.1</span> 积分，可适当多用高倍率模型</p>
+        <div class="quota-card__stats quota-card__stats--daytotals">
+          <span class="quota-stat"><span class="quota-stat__label">周期总积分</span><strong>13.46</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">周期总调用</span><strong>29</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">活跃天数</span><strong>2</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">单日峰值</span><strong>9.17</strong></span>
+        </div>
+      </section>
+
+      <nav class="range-bar">
+        <button class="range-btn range-btn--active">今天</button>
+        <button class="range-btn">昨天</button>
+        <button class="range-btn">近7天</button>
+        <button class="range-btn">近30天</button>
+      </nav>
+
+      <section class="summary-bar">
+        <div class="summary-row">
+          <span class="summary-item"><span class="summary-label">总积分</span><strong>31</strong></span>
+          <span class="summary-item summary-item--cost"><span class="summary-label">总花费</span><strong>$0.33</strong></span>
+          <span class="summary-item"><span class="summary-label">总调用</span><strong>24</strong></span>
+        </div>
+      </section>
+
+      <main class="content">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th class="col-date">日期</th><th class="col-model">模型类别</th>
+              <th class="col-credits">积分</th><th class="col-cost">花费</th>
+              <th class="col-cost-cny">花费(¥)</th><th class="col-calls">调用次数</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="row-section"><td colspan="6">Charged</td></tr>
+            <tr><td class="col-date">2026-12-04</td><td class="col-model">DeepSeek-Flash</td><td class="col-credits">28</td><td class="col-cost">$0.33</td><td class="col-cost-cny">¥2.38</td><td class="col-calls">12</td></tr>
+            <tr class="row-section row-section--not-charged"><td colspan="6">Not Charged</td></tr>
+            <tr><td class="col-date">2026-12-04</td><td class="col-model">DeepSeek-Flash</td><td class="col-credits">2</td><td class="col-cost">$0.00</td><td class="col-cost-cny">¥0.00</td><td class="col-calls">12</td></tr>
+            <tr class="row-subtotal"><td class="col-date">2026-12-04</td><td class="col-model"><em>小计</em></td><td class="col-credits">31</td><td class="col-cost">$0.33</td><td class="col-cost-cny">¥2.38</td><td class="col-calls">24</td></tr>
+            <tr class="row-section"><td colspan="6">Charged</td></tr>
+            <tr><td class="col-date">2026-12-03</td><td class="col-model">DeepSeek-Flash</td><td class="col-credits">26</td><td class="col-cost">$0.31</td><td class="col-cost-cny">¥2.24</td><td class="col-calls">11</td></tr>
+            <tr class="row-subtotal"><td class="col-date">2026-12-03</td><td class="col-model"><em>小计</em></td><td class="col-credits">26</td><td class="col-cost">$0.31</td><td class="col-cost-cny">¥2.24</td><td class="col-calls">11</td></tr>
+          </tbody>
+        </table>
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= 方案 F ================= -->
+  <div class="scheme scheme--f">
+    <div class="scheme__head">
+      <span class="scheme__name">方案 F · 午夜蓝调</span>
+      <span class="scheme__desc">深藏青标题栏 + 冷白底 + 藏蓝强调，金融终端质感</span>
+    </div>
+    <div class="mock" id="mockF">
+      <header class="header">
+        <h1 class="header__title">积分用量</h1>
+        <nav class="view-tabs">
+          <button class="view-tab view-tab--active" data-mock="F" data-view="qoder">Qoder</button>
+          <span class="view-tabs__divider">|</span>
+          <button class="view-tab" data-mock="F" data-view="tokenhub">TokenHub</button>
+        </nav>
+      </header>
+
+      <section class="quota-card" data-mock="F" data-view="qoder">
+        <div class="quota-card__title-row">
+          <div class="quota-card__title">本周期配额<span class="quota-card__unit">（单位：credits）</span></div>
+          <div class="quota-card__daily quota-card__daily--high">
+            <span class="quota-card__daily-label">剩余日均可用</span>
+            <strong>987</strong>
+            <span class="quota-card__daily-unit">积分</span>
+          </div>
+        </div>
+        <div class="quota-card__stats">
+          <span class="quota-stat"><span class="quota-stat__label">已用</span><strong>1,248</strong></span>
+          <span class="quota-stat quota-stat__divider">/</span>
+          <span class="quota-stat"><span class="quota-stat__label">总量</span><strong>20,000</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">剩余</span><strong class="quota-stat__remaining">18,752</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">使用率</span><strong>6.0%</strong></span>
+        </div>
+        <div class="quota-progress"><div class="quota-progress__bar" style="width:6%"></div></div>
+        <p class="quota-card__plan">按当前用量（日均 317），积分足够用到重置日（2026-12-23），剩余日均可用 <span class="quota-plan__value quota-plan__value--high">987</span> 积分，可适当多用高倍率模型</p>
+      </section>
+
+      <section class="quota-card quota-card--tokenhub" data-mock="F" data-view="tokenhub" style="display:none;">
+        <div class="quota-card__title-row">
+          <div class="quota-card__title">本周期配额<span class="quota-card__unit">（TokenHub）</span></div>
+          <div class="quota-card__daily quota-card__daily--mid">
+            <span class="quota-card__daily-label">剩余日均可用</span>
+            <strong>315.1</strong>
+            <span class="quota-card__daily-unit">积分</span>
+          </div>
+        </div>
+        <div class="quota-card__stats">
+          <span class="quota-stat"><span class="quota-stat__label">已用</span><strong>13.46</strong></span>
+          <span class="quota-stat quota-stat__divider">/</span>
+          <span class="quota-stat"><span class="quota-stat__label">总量</span><strong>6,000</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">剩余</span><strong class="quota-stat__remaining">5,986.54</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">使用率</span><strong>0.2%</strong></span>
+        </div>
+        <div class="quota-progress"><div class="quota-progress__bar quota-progress__bar--tokenhub" style="width:0.2%"></div></div>
+        <p class="quota-card__plan">按当前用量（日均 6.73），积分足够用到重置日（2026-12-23），剩余日均可用 <span class="quota-plan__value quota-plan__value--mid">315.1</span> 积分，可适当多用高倍率模型</p>
+        <div class="quota-card__stats quota-card__stats--daytotals">
+          <span class="quota-stat"><span class="quota-stat__label">周期总积分</span><strong>13.46</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">周期总调用</span><strong>29</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">活跃天数</span><strong>2</strong></span>
+          <span class="quota-stat"><span class="quota-stat__label">单日峰值</span><strong>9.17</strong></span>
+        </div>
+      </section>
+
+      <nav class="range-bar">
+        <button class="range-btn range-btn--active">今天</button>
+        <button class="range-btn">昨天</button>
+        <button class="range-btn">近7天</button>
+        <button class="range-btn">近30天</button>
+      </nav>
+
+      <section class="summary-bar">
+        <div class="summary-row">
+          <span class="summary-item"><span class="summary-label">总积分</span><strong>31</strong></span>
+          <span class="summary-item summary-item--cost"><span class="summary-label">总花费</span><strong>$0.33</strong></span>
+          <span class="summary-item"><span class="summary-label">总调用</span><strong>24</strong></span>
+        </div>
+      </section>
+
+      <main class="content">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th class="col-date">日期</th><th class="col-model">模型类别</th>
+              <th class="col-credits">积分</th><th class="col-cost">花费</th>
+              <th class="col-cost-cny">花费(¥)</th><th class="col-calls">调用次数</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="row-section"><td colspan="6">Charged</td></tr>
+            <tr><td class="col-date">2026-12-04</td><td class="col-model">DeepSeek-Flash</td><td class="col-credits">28</td><td class="col-cost">$0.33</td><td class="col-cost-cny">¥2.38</td><td class="col-calls">12</td></tr>
+            <tr class="row-section row-section--not-charged"><td colspan="6">Not Charged</td></tr>
+            <tr><td class="col-date">2026-12-04</td><td class="col-model">DeepSeek-Flash</td><td class="col-credits">2</td><td class="col-cost">$0.00</td><td class="col-cost-cny">¥0.00</td><td class="col-calls">12</td></tr>
+            <tr class="row-subtotal"><td class="col-date">2026-12-04</td><td class="col-model"><em>小计</em></td><td class="col-credits">31</td><td class="col-cost">$0.33</td><td class="col-cost-cny">¥2.38</td><td class="col-calls">24</td></tr>
+            <tr class="row-section"><td colspan="6">Charged</td></tr>
+            <tr><td class="col-date">2026-12-03</td><td class="col-model">DeepSeek-Flash</td><td class="col-credits">26</td><td class="col-cost">$0.31</td><td class="col-cost-cny">¥2.24</td><td class="col-calls">11</td></tr>
+            <tr class="row-subtotal"><td class="col-date">2026-12-03</td><td class="col-model"><em>小计</em></td><td class="col-credits">26</td><td class="col-cost">$0.31</td><td class="col-cost-cny">¥2.24</td><td class="col-calls">11</td></tr>
+          </tbody>
+        </table>
+      </main>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// 预览页交互：每个方案内 Qoder / TokenHub tab 切换
+document.querySelectorAll('.view-tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const mockId = btn.dataset.mock;
+    const view = btn.dataset.view;
+    const mock = document.getElementById('mock' + mockId);
+
+    mock.querySelectorAll('.view-tab').forEach(t => {
+      t.classList.toggle('view-tab--active', t === btn);
+    });
+
+    mock.querySelectorAll('.quota-card').forEach(card => {
+      card.style.display = (card.dataset.view === view) ? '' : 'none';
+    });
+
+    mock.classList.toggle('view--tokenhub', view === 'tokenhub');
+  });
+});
+</script>
+
+</body>
+</html>

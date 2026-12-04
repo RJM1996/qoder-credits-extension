@@ -12,7 +12,11 @@
     }
   },
   "permissions": ["storage"],
+  "background": {
+    "service_worker": "background.js"
+  },
   "host_permissions": [
-    "https://qoder.com/*"
+    "https://qoder.com/*",
+    "https://token-hub.alibaba-inc.com/*"
   ]
 }
