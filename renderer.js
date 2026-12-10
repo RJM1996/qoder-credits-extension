@@ -53,8 +53,9 @@ function initRenderer() {
     quotaProgressBar: document.getElementById('quotaProgressBar'),
     quotaUnit: document.getElementById('quotaUnit'),
     quotaPlan: document.getElementById('quotaPlan'),
-    // 右上角剩余日均可用积分
+    // 右上角：今日已用 / 剩余日均可用
     quotaDaily: document.getElementById('quotaDaily'),
+    quotaTodayValue: document.getElementById('quotaTodayValue'),
     quotaDailyValue: document.getElementById('quotaDailyValue'),
     // 登录过期按钮
     loginBtn: document.getElementById('loginBtn')
@@ -392,15 +393,32 @@ function renderQuotaCard(quotaSummary, plan) {
     }
   }
 
-  // 右上角大号显示剩余日均可用积分（按级别配色）
+  // 右上角大号显示「今日已用 / 剩余日均可用」（今日已用中性黑，剩余日均按级别配色；
+  // 分级用原始数值判断，展示取整 + 千分位）
   if (dom.quotaDaily && dom.quotaDailyValue && plan) {
-    dom.quotaDailyValue.textContent = formatCredits(plan.dailyAvailable);
+    dom.quotaDailyValue.textContent = Math.round(Number(plan.dailyAvailable) || 0).toLocaleString('en-US');
     dom.quotaDaily.classList.remove('quota-card__daily--low', 'quota-card__daily--mid', 'quota-card__daily--high');
     dom.quotaDaily.classList.add(`quota-card__daily--${plan.dailyAvailableLevel || 'low'}`);
   }
 
   // 显示卡片
   dom.quotaCard.style.display = 'block';
+}
+
+/**
+ * 更新配额卡片右上角「今日已用」数字（Qoder 视图）
+ *
+ * 数据来源：当天聚合的积分合计。数据未就绪时显示 "—"，
+ * 由 popup.js 在今日数据到达后调用更新。
+ * 数值四舍五入取整展示（如 155.95 → 156），不显示小数。
+ *
+ * @param {number|null} todayCredits - 今日已用积分（null/undefined 显示 "—"）
+ */
+function updateQuotaTodayValue(todayCredits) {
+  if (!dom || !dom.quotaTodayValue) return;
+  dom.quotaTodayValue.textContent = (todayCredits === null || todayCredits === undefined)
+    ? '—'
+    : Math.round(Number(todayCredits) || 0).toLocaleString('en-US');
 }
 
 // 暴露到全局
@@ -411,5 +429,6 @@ window.QoderRenderer = {
   showEmpty,
   renderTable,
   renderQuotaCard,
+  updateQuotaTodayValue,
   hideAllStates
 };

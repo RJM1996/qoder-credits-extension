@@ -384,7 +384,203 @@ node --check popup.js renderer.js   # ✅ OK（全量校验见下）
 
 ---
 
-**实现日期**：2026-12-04（第五轮）
+---
+
+# 第六轮：README 更新 + 提交推送 master
+
+## 概述
+
+更新 README.md 反映最新功能全貌与方案 B 配色，提交全部改动并推送远程 master 分支。
+
+## README 更新内容
+
+- 功能列表：警示色描述更新为砖红/赭石/品牌绿（方案 B 语境）
+- 新增「UI 配色」章节：极简黑白 + 品牌色点缀（深炭黑 `#232323` 标题栏、Qoder 绿 `#3a8a3d` / TokenHub 蓝 `#2563a8` 品牌色点缀、警示色砖红 `#cc3d3d` / 赭石 `#c87f1a`、三级灰文字基准）
+- 安装说明补充：manifest 变更后需在 chrome://extensions 重新加载
+- 项目结构补全：background.js、tokenhub-*.js 四个模块、配色方案预览*.html 设计存档、TokenHub功能任务报告.md
+- 技术栈/接口文档/竞态处理描述与现状一致（前几轮已更新，本轮核对无旧绿色 `#4b9a40` 残留）
+
+## Git 提交与推送记录
+
+**仓库状态**：本地分支 `feature/qoder-credits-extension`，远程 `origin`（https://github.com/RJM1996/qoder-credits-extension.git）原本仅有 feature 分支、无 master。
+
+**提交**（在 feature 分支完成，含全部 14 个文件、+3798/-131 行）：
+
+```
+commit 7da902f36e972c5a162056590dc6bc369735142d
+feat: 新增 TokenHub 用量统计视图 + UI 配色方案 B 落地
+
+- 顶部 Qoder | TokenHub tab 切换双视图，共用时间筛选与表格布局
+- TokenHub 用量明细：cursor 游标分页拉全量，按天聚合，本地按 chargedAt 过滤时间范围
+- TokenHub 配额卡片：quota-summary 接口（已用/总量/剩余/使用率 + 进度条 + 每日可用规划），dayTotals 周期汇总子行
+- 模型名称映射：productivity.modes 将 modeCode 解析为具体模型名，未命中回退 appName
+- background service worker 代理 TokenHub 跨域请求（CORS 修复），错误序列化 + generation 竞态保护
+- 修复「今天」面板永久 loading（requestId 竞态误判 → generation 加载代数）与切换 tab 汇总数据残留
+- UI 配色切换为方案 B：极简黑白 + 品牌色点缀
+- manifest 新增 token-hub host_permissions 与 background service worker
+- README 更新功能全貌/接口文档/项目结构，附配色方案预览设计存档与执行报告
+```
+
+**推送结果**（均成功）：
+
+- `git push -u origin master`：新建远程 master 分支 → `7da902f`（master 与 feature 同指向该提交）
+- `git push origin feature/qoder-credits-extension`：`f3c90a4..7da902f` 推送成功
+- 远程确认：`refs/heads/master` 与 `refs/heads/feature/qoder-credits-extension` 均指向 `7da902f`
+- 工作区状态：`nothing to commit, working tree clean`
+
+---
+
+---
+
+# 第七轮：UI 三项改进（TokenHub 前置 + hover 对比度 + 右上角今日/日均格式）
+
+## 概述
+
+根据用户截图反馈的三项 UI 改进：① TokenHub tab 前置并设为默认视图；② 修复表格行 hover 时浅灰文字对比度不足；③ 配额卡片右上角改为「今日已用 / 剩余日均」数字对格式。
+
+## 改动清单
+
+| 文件 | 改动说明 |
+| --- | --- |
+| `popup.html` | ① tab 顺序改为 `TokenHub \| Qoder`（TokenHub 在左），TokenHub tab 初始 active + `aria-selected="true"`；② `<body>` 初始类加 `view--tokenhub`（CSS 花费列隐藏初始生效）；③ 两处配额卡片右上角结构改为「今日/日均」标签 + 今日数字（`quotaTodayValue` / `tokenhubTodayValue`）+ 斜杠 + 剩余日均数字（`quotaDailyValue` / `tokenhubQuotaDailyValue`）+ 单位 |
+| `popup.js` | ① `currentView` 初始值 `'qoder'` → `'tokenhub'`；② 新增 `getTokenHubTodayCredits(dayTotals)`（从 dayTotals 提取当天积分，有数据无当天记录返回 0）与 `getQoderTodayCredits(aggregated)`（从聚合 days 提取当天积分）；③ `loadQoderData` / `loadTokenHubData` 的缓存命中与请求完成两条路径均调用 `updateQuotaTodayValue` / `updateTokenHubTodayValue` 更新今日已用 |
+| `renderer.js` | ① DOM 引用新增 `quotaTodayValue`；② 新增 `updateQuotaTodayValue(todayCredits)`（null 显示 "—"，否则格式化积分）；③ 暴露到全局 API |
+| `tokenhub-renderer.js` | ① DOM 引用新增 `tokenhubTodayValue`；② 新增 `updateTokenHubTodayValue(todayCredits)`；③ 暴露到全局 API |
+| `styles.css` | ① hover 对比度：`.data-table tr:hover td` 背景 `#fafafa` → `#f5f5f5`（加深一档），hover 时 td 文字色统一 `#555`（浅灰 `#9a9a9a` 加深），not-charged 分区行 hover 同步加深；② 右上角新增 `.quota-card__daily-today`（今日数字中性黑 `#1a1a1a`）与 `.quota-card__daily-slash`（弱化斜杠 `#ccc`）样式；③ 分级配色选择器改为 `strong:not(.quota-card__daily-today)`，仅作用于剩余日均数字；④ tab 注释更新为 TokenHub \| Qoder |
+| `README.md` | 默认视图（TokenHub）、tab 顺序、右上角「今日已用 / 剩余日均」描述同步更新 |
+
+## 实现要点
+
+### 1. TokenHub 前置 + 默认视图
+
+- popup.html 静态初始态与 popup.js `currentView = 'tokenhub'` 一致：tab active、`aria-selected`、body `view--tokenhub` 类均在 HTML 中静态设置，`initPopup` 的 `loadData('today')` / `loadQuota()` 按 currentView 自动分发到 TokenHub 路径
+- 卡片初始显示：两卡片均 `display:none`，由各自数据加载后显示（与原逻辑一致，无需额外处理）
+
+### 2. hover 对比度
+
+- 问题：`.data-table tr:hover td { background: #fafafa }` 与浅灰文字 `#9a9a9a`（not-charged 分区、部分弱化文字）对比度不足（约 2.6:1）
+- 修复：hover 背景加深一档 `#f5f5f5` + hover 时 td 文字统一加深为 `#555`（对比度约 7.5:1，满足 WCAG AA）
+- 排查确认：range-btn hover（白底 `#444` 文字）、view-tab hover（深色底白字）、btn-retry/btn-login hover（品牌绿底白字）对比度原本足够，未改动
+- renderer.js 无行内背景样式控制斑马纹（斑马纹由 `.row-subtotal` 类控制，hover 覆盖正常）
+
+### 3. 右上角「今日已用 / 剩余日均」
+
+- 结构：`今日/日均`（小标签）+ `今日数字`（中性黑 `#1a1a1a`）+ `/`（弱化斜杠）+ `剩余日均值`（分级配色）+ `积分`（单位）
+- 分级配色选择器改为 `strong:not(.quota-card__daily-today)`：今日数字保持中性黑不受分级类影响，剩余日均值维持 <300 砖红 / 300-700 赭石 / ≥700 品牌绿
+- 数据来源：
+  - TokenHub：`dayTotals` 中当天（本地时区 `getTodayStr()` 比对）的 `credits`；有数据但今天无记录显示 0
+  - Qoder：聚合结果 `days` 中当天的 `totalCredits`；同上
+  - 数据未就绪（配额卡片先渲染、明细后到达）显示 "—"，明细数据到达后由 `updateXxxTodayValue` 更新
+- 两视图渲染路径（缓存命中 + 请求完成）均覆盖；规划文案（quota-card__plan）保持不变
+
+## 验证方式
+
+### 静态验证（已执行）
+
+```bash
+node --check api.js aggregator.js quota.js renderer.js \
+  tokenhub-api.js tokenhub-quota.js tokenhub-aggregator.js \
+  tokenhub-renderer.js popup.js background.js   # ✅ ALL PASS
+```
+
+### 手动功能验证（Chrome 重新加载插件后）
+
+1. 打开 popup：默认显示 TokenHub 视图（tab 左侧 TokenHub 高亮、body 花费列已隐藏），加载今日数据
+2. 右上角显示「今日/日均 X / Y 积分」：X 为今日已用（与表格今日小计一致），Y 为剩余日均（分级配色），数据加载前显示 "—"
+3. 切换到 Qoder 视图：右上角同样显示「今日/日均」格式，今日已用与 Qoder 今日积分一致
+4. 表格行 hover：背景加深为 `#f5f5f5`，浅灰文字（Not Charged 分区等）hover 时加深为 `#555`，始终清晰可读
+5. 切换时间范围（含缓存命中路径）：右上角今日已用正确更新（近7天/近30天数据含今天时取当天值）
+6. 回归：两视图配额卡片、进度条、规划文案、dayTotals 子行均正常
+
+---
+
+---
+
+# 第八轮：今日积分字号调小 + 四舍五入取整展示（微调）
+
+## 概述
+
+配额卡片右上角「今日/日均」区域微调（两视图一致）：今日已用数字作为次要信息字号调小并取整展示，剩余日均（主信息）保持 22px 与现有小数格式不变。
+
+## 改动清单
+
+| 文件 | 改动说明 |
+| --- | --- |
+| `styles.css` | `.quota-card__daily-today` 字号 22px（跟随 strong）→ **14px** + `font-weight: 600`，明显小于剩余日均的 22px；基线对齐（`align-items: baseline`）保持协调，视觉层级：今日次要、剩余日均主信息 |
+| `renderer.js` | `updateQuotaTodayValue`：今日数值改为 `Math.round` 四舍五入取整 + 千分位展示（如 155.95 → 156），null 仍显示 "—" |
+| `tokenhub-renderer.js` | `updateTokenHubTodayValue`：同上取整展示 |
+
+剩余日均数字格式不变（TokenHub 保留 1 位小数、Qoder 取整，分级配色不变）。
+
+## 验证方式
+
+### 静态验证（已执行）
+
+```bash
+node --check renderer.js tokenhub-renderer.js   # ✅ OK
+# CSS 括号配对 OK，font-size: 14px 已生效
+```
+
+### 手动视觉验证（Chrome 重新加载插件后）
+
+1. 两视图右上角：今日数字明显小于剩余日均数字（14px vs 22px），基线对齐协调
+2. 今日数值为整数（如 156，不再显示 155.95）；数据未就绪时显示 "—"
+3. 剩余日均数字保持原格式与分级配色
+
+---
+
+---
+
+# 第九轮：修复今日数字字号未生效（CSS 特异性）+ 剩余日均取整
+
+## 概述
+
+两个问题修复（配额卡片右上角「今日/日均」数字对，两视图一致）：① 第八轮的 14px 字号因 CSS 特异性不足未生效；② 剩余日均大号数字改为取整展示。
+
+## 根因与修复
+
+### 1. 今日数字字号未生效（CSS specificity）
+
+- 根因：`.quota-card__daily strong { font-size: 22px }` 特异性为 2 类 + 1 元素，高于 `.quota-card__daily-today { font-size: 14px }` 的 1 类，14px 被覆盖，今日数字实际仍显示 22px
+- 修复：规则改为 `.quota-card__daily strong.quota-card__daily-today { font-size: 14px; font-weight: 600; color: #1a1a1a }`（特异性 3 类 + 1 元素，稳定胜出）
+
+### 2. 剩余日均数字取整
+
+- `renderer.js` / `tokenhub-renderer.js` 中右上角剩余日均（quotaDailyValue / tokenhubQuotaDailyValue）格式化改为 `Math.round(...) + 千分位`（如 1,747.2 → 1,747）
+- 分级配色仍用原始数值判断（plan.dailyAvailableLevel 不变），仅展示取整
+- 规划文案（quota-card__plan）、配额卡片 stats 行、汇总行等其他位置数字格式保持现状
+
+## 改动清单
+
+| 文件 | 改动说明 |
+| --- | --- |
+| `styles.css` | 今日数字规则选择器提高特异性：`.quota-card__daily-today` → `.quota-card__daily strong.quota-card__daily-today`（14px / 600 / #1a1a1a） |
+| `renderer.js` | 右上角剩余日均：`formatCredits(plan.dailyAvailable)` → `Math.round(Number(plan.dailyAvailable) \|\| 0).toLocaleString('en-US')` |
+| `tokenhub-renderer.js` | 右上角剩余日均：`formatThCredits(plan.dailyAvailable)` → 同上取整 + 千分位 |
+
+## 验证方式
+
+### 静态验证（已执行）
+
+```bash
+node --check renderer.js tokenhub-renderer.js   # ✅ OK
+# CSS 断言：高特异性规则存在且 font-size: 14px；旧低特异性规则块已移除；
+# .quota-card__daily strong 的 22px 主信息规则保持；括号配对 OK
+```
+
+### 手动视觉验证（Chrome 重新加载插件后）
+
+1. 两视图右上角：今日数字实际显示 14px（明显小于剩余日均 22px），基线对齐协调
+2. 剩余日均显示整数（如 1,747，不再显示 1,747.2）；分级配色按原始数值判断不变
+3. 规划文案中的日均数字、配额 stats 行、汇总行格式不变（回归确认）
+
+---
+
+**实现日期**：2026-12-10（第九轮）
+
+
+
+
 
 
 

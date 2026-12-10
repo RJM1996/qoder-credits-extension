@@ -4,7 +4,7 @@
  * ============================================================
  *
  * 职责：
- *   1. 顶部 Qoder | TokenHub 视图切换（tab），两视图共用时间筛选与表格布局
+ *   1. 顶部 TokenHub | Qoder 视图切换（tab，默认 TokenHub），两视图共用时间筛选与表格布局
  *   2. DOMContentLoaded 时默认选中"今天"并触发数据加载
  *   3. 监听时间范围按钮点击，切换 active 状态并重新加载数据
  *   4. 加载中显示 loading 状态，加载完成隐藏
@@ -23,8 +23,8 @@
  * ============================================================
  */
 
-/** 当前视图：'qoder' | 'tokenhub' */
-let currentView = 'qoder';
+/** 当前视图：'qoder' | 'tokenhub'（默认 TokenHub，tab 顺序 TokenHub | Qoder） */
+let currentView = 'tokenhub';
 
 /** 当前选中的时间范围 */
 let currentRange = 'today';
@@ -427,6 +427,40 @@ async function loadTokenHubQuota(usageResultPromise) {
 }
 
 /**
+ * 从 TokenHub dayTotals 中提取今日（本地时区）已用积分
+ *
+ * @param {Array} dayTotals - 按天汇总 [{date, credits, rowCount}]
+ * @returns {number|null} 今日积分（无当天记录返回 0，无数据返回 null）
+ */
+function getTokenHubTodayCredits(dayTotals) {
+  if (!Array.isArray(dayTotals) || dayTotals.length === 0) return null;
+  const todayStr = getTodayStr();
+  for (const d of dayTotals) {
+    if (d.date === todayStr) {
+      return Number(d.credits) || 0;
+    }
+  }
+  return 0; // 有数据但今天无记录 → 今日已用 0
+}
+
+/**
+ * 从 Qoder 聚合结果中提取今日已用积分
+ *
+ * @param {object} aggregated - 聚合数据（days 数组含 date）
+ * @returns {number|null} 今日积分（无当天记录返回 0，无数据返回 null）
+ */
+function getQoderTodayCredits(aggregated) {
+  if (!aggregated || !Array.isArray(aggregated.days) || aggregated.days.length === 0) return null;
+  const todayStr = getTodayStr();
+  for (const day of aggregated.days) {
+    if (day.date === todayStr) {
+      return Number(day.totalCredits) || 0;
+    }
+  }
+  return 0; // 有数据但今天无记录 → 今日已用 0
+}
+
+/**
  * 加载配额卡片（按当前视图分发）
  *
  * Qoder 视图：qoder.com 配额接口 + 近 30 天日均 → quota.js 规划 → 渲染
@@ -540,6 +574,8 @@ async function loadQoderData(range) {
       if (cached && cached.aggregated) {
         // 缓存命中，直接渲染
         window.QoderRenderer.renderTable(cached.aggregated, cached.isComplete, range);
+        // 更新配额卡片右上角「今日已用」（缓存数据中含今天时生效）
+        window.QoderRenderer.updateQuotaTodayValue(getQoderTodayCredits(cached.aggregated));
         return;
       }
     }
@@ -568,6 +604,9 @@ async function loadQoderData(range) {
 
     // 渲染表格
     window.QoderRenderer.renderTable(aggregated, isComplete, range);
+
+    // 更新配额卡片右上角「今日已用」（range 含今天时聚合结果含当天数据）
+    window.QoderRenderer.updateQuotaTodayValue(getQoderTodayCredits(aggregated));
 
     // 写入缓存（"今天"不缓存）
     if (range !== 'today') {
@@ -644,6 +683,8 @@ async function loadTokenHubData(range) {
           window.TokenHubAggregator.tokenhubFilterDayTotals(cached.dayTotals, range)
         );
         window.TokenHubRenderer.renderTokenHubTable(aggregated, cached.isComplete, range);
+        // 更新配额卡片右上角「今日已用」（dayTotals 含当天数据）
+        window.TokenHubRenderer.updateTokenHubTodayValue(getTokenHubTodayCredits(cached.dayTotals));
         return;
       }
     }
@@ -681,6 +722,9 @@ async function loadTokenHubData(range) {
     // 渲染 dayTotals 周期汇总子行（配额卡片下方）+ 表格
     window.TokenHubRenderer.renderTokenHubDayTotals(filteredDayTotals);
     window.TokenHubRenderer.renderTokenHubTable(aggregated, isComplete, range);
+
+    // 更新配额卡片右上角「今日已用」（dayTotals 含当天数据）
+    window.TokenHubRenderer.updateTokenHubTodayValue(getTokenHubTodayCredits(dayTotals));
 
     // 写入缓存（"今天"不缓存）
     if (range !== 'today') {
@@ -759,10 +803,11 @@ function initPopup() {
     loginBtn.addEventListener('click', openLoginPage);
   }
 
-  // 默认加载"今天"数据（Qoder 视图）
+  // 默认加载"今天"数据（默认 TokenHub 视图，body 初始类 view--tokenhub
+  // 与 tab 初始 active 态已在 popup.html 中静态设置，与 currentView 一致）
   loadData('today');
 
-  // 并行加载配额卡片（不阻塞主表格）
+  // 并行加载配额卡片（不阻塞主表格，按默认视图分发）
   loadQuota();
 }
 

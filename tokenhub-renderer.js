@@ -36,8 +36,9 @@ function initTokenHubRenderer() {
     tokenhubQuotaPercentage: document.getElementById('tokenhubQuotaPercentage'),
     tokenhubQuotaProgressBar: document.getElementById('tokenhubQuotaProgressBar'),
     tokenhubQuotaPlan: document.getElementById('tokenhubQuotaPlan'),
-    // 右上角剩余日均可用积分
+    // 右上角：今日已用 / 剩余日均可用
     tokenhubQuotaDaily: document.getElementById('tokenhubQuotaDaily'),
+    tokenhubTodayValue: document.getElementById('tokenhubTodayValue'),
     tokenhubQuotaDailyValue: document.getElementById('tokenhubQuotaDailyValue'),
     // dayTotals 周期汇总子行
     tokenhubCycleCredits: document.getElementById('tokenhubCycleCredits'),
@@ -245,9 +246,10 @@ function renderTokenHubQuotaCard(quotaData, plan, dayTotals) {
     }
   }
 
-  // 右上角大号显示剩余日均可用积分（按级别配色）
+  // 右上角大号显示「今日已用 / 剩余日均可用」（今日已用中性黑，剩余日均按级别配色；
+  // 分级用原始数值判断，展示取整 + 千分位）
   if (thDom.tokenhubQuotaDaily && thDom.tokenhubQuotaDailyValue && plan) {
-    thDom.tokenhubQuotaDailyValue.textContent = formatThCredits(plan.dailyAvailable);
+    thDom.tokenhubQuotaDailyValue.textContent = Math.round(Number(plan.dailyAvailable) || 0).toLocaleString('en-US');
     thDom.tokenhubQuotaDaily.classList.remove('quota-card__daily--low', 'quota-card__daily--mid', 'quota-card__daily--high');
     thDom.tokenhubQuotaDaily.classList.add(`quota-card__daily--${plan.dailyAvailableLevel || 'low'}`);
   }
@@ -303,6 +305,22 @@ function renderTokenHubCard(dayTotals) {
 }
 
 /**
+ * 更新配额卡片右上角「今日已用」数字（TokenHub 视图）
+ *
+ * 数据来源：dayTotals 中当天（本地时区）的 credits 合计。
+ * 数据未就绪时显示 "—"，由 popup.js 在今日数据到达后调用更新。
+ * 数值四舍五入取整展示（如 155.95 → 156），不显示小数。
+ *
+ * @param {number|null} todayCredits - 今日已用积分（null/undefined 显示 "—"）
+ */
+function updateTokenHubTodayValue(todayCredits) {
+  if (!thDom || !thDom.tokenhubTodayValue) return;
+  thDom.tokenhubTodayValue.textContent = (todayCredits === null || todayCredits === undefined)
+    ? '—'
+    : Math.round(Number(todayCredits) || 0).toLocaleString('en-US');
+}
+
+/**
  * 隐藏 TokenHub 配额卡片
  */
 function hideTokenHubCard() {
@@ -318,6 +336,7 @@ window.TokenHubRenderer = {
   renderTokenHubQuotaCard,
   renderTokenHubCard,
   renderTokenHubDayTotals,
+  updateTokenHubTodayValue,
   hideTokenHubCard,
   formatThCredits
 };

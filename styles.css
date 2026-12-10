@@ -44,7 +44,7 @@ body {
   letter-spacing: 0.3px;
 }
 
-/* ---------- 视图切换 tab（Qoder | TokenHub，标题栏中间偏左） ---------- */
+/* ---------- 视图切换 tab（TokenHub | Qoder，标题栏中间偏左，默认 TokenHub） ---------- */
 .view-tabs {
   display: flex;
   align-items: center;
@@ -141,7 +141,7 @@ body {
   margin-bottom: 6px;
 }
 
-/* 右上角：剩余日均可用积分（紧凑单行，大号数字） */
+/* 右上角：今日已用 / 剩余日均可用（紧凑单行，大号数字对） */
 .quota-card__daily {
   display: flex;
   align-items: baseline;
@@ -161,15 +161,32 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* 今日已用数字（次要信息：字号小一档，中性黑，与剩余日均的主信息形成层级）
+   注意：选择器带 .quota-card__daily 前缀提高特异性（3 类 + 1 元素），
+   稳定覆盖 .quota-card__daily strong 的 22px（2 类 + 1 元素） */
+.quota-card__daily strong.quota-card__daily-today {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
+/* 斜杠分隔符（弱化） */
+.quota-card__daily-slash {
+  font-size: 16px;
+  color: #ccc;
+  font-weight: 400;
+}
+
 .quota-card__daily-unit {
   font-size: 10px;
   color: #9a9a9a;
 }
 
-/* 日均可用分级配色（<300 砖红 / 300-700 赭石 / >700 品牌绿，警示色压暗） */
-.quota-card__daily--low strong { color: #cc3d3d; }
-.quota-card__daily--mid strong { color: #c87f1a; }
-.quota-card__daily--high strong { color: #3a8a3d; }
+/* 日均可用分级配色（<300 砖红 / 300-700 赭石 / >700 品牌绿，警示色压暗）
+   仅作用于剩余日均数字（今日已用数字保持中性黑，见 .quota-card__daily-today） */
+.quota-card__daily--low strong:not(.quota-card__daily-today) { color: #cc3d3d; }
+.quota-card__daily--mid strong:not(.quota-card__daily-today) { color: #c87f1a; }
+.quota-card__daily--high strong:not(.quota-card__daily-today) { color: #3a8a3d; }
 
 .quota-card__title {
   font-size: 11px;
@@ -463,8 +480,20 @@ body.view--tokenhub .summary-item--cost {
   white-space: nowrap;
 }
 
+/* 行 hover：背景加深一档（#f5f5f5），与浅灰文字（#9a9a9a）保持足够对比度 */
 .data-table tr:hover td {
-  background: #fafafa;
+  background: #f5f5f5;
+}
+
+/* hover 时浅灰文字加深一档，确保斑马纹/浅灰背景行上文字始终清晰可读 */
+.data-table tr:hover td,
+.data-table tr:hover td .col-model {
+  color: #555;
+}
+
+/* Not Charged 分区行 hover 时文字同步加深（原 #9a9a9a 对比不足） */
+.data-table tr.row-section--not-charged:hover td {
+  color: #555;
 }
 
 /* 列宽 */

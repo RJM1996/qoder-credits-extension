@@ -6,27 +6,29 @@
   <title>Qoder / TokenHub 积分用量</title>
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
-  <!-- 标题栏（左侧标题 + 中间偏左视图切换 tab：Qoder | TokenHub） -->
+<body class="view--tokenhub">
+  <!-- 标题栏（左侧标题 + 中间偏左视图切换 tab：TokenHub | Qoder，默认 TokenHub） -->
   <header class="header">
     <h1 class="header__title">积分用量</h1>
     <nav class="view-tabs" id="viewTabs" role="tablist" aria-label="数据源切换">
-      <button class="view-tab view-tab--active" data-view="qoder" role="tab" aria-selected="true">Qoder</button>
+      <button class="view-tab view-tab--active" data-view="tokenhub" role="tab" aria-selected="true">TokenHub</button>
       <span class="view-tabs__divider" aria-hidden="true">|</span>
-      <button class="view-tab" data-view="tokenhub" role="tab" aria-selected="false">TokenHub</button>
+      <button class="view-tab" data-view="qoder" role="tab" aria-selected="false">Qoder</button>
     </nav>
   </header>
 
-  <!-- 配额卡片（当前周期使用量与余量 + 每日可用规划，置于 Tab 上方避免与明细混淆） -->
+  <!-- 配额卡片（当前周期使用量与余量 + 每日可用规划，置于 Tab 上方避免与明细混淆；默认视图为 TokenHub，故默认隐藏） -->
   <section class="quota-card" id="quotaCard" style="display:none;">
     <div class="quota-card__main">
       <div class="quota-card__title-row">
         <div class="quota-card__title">
           本周期配额<span class="quota-card__unit" id="quotaUnit"></span>
         </div>
-        <!-- 右上角：剩余日均可用积分（紧凑单行，大号数字） -->
+        <!-- 右上角：今日已用 / 剩余日均可用（紧凑单行，大号数字对） -->
         <div class="quota-card__daily" id="quotaDaily">
-          <span class="quota-card__daily-label">剩余日均可用</span>
+          <span class="quota-card__daily-label">今日/日均</span>
+          <strong id="quotaTodayValue" class="quota-card__daily-today">—</strong>
+          <span class="quota-card__daily-slash">/</span>
           <strong id="quotaDailyValue">—</strong>
           <span class="quota-card__daily-unit">积分</span>
         </div>
@@ -57,16 +59,18 @@
     </div>
   </section>
 
-  <!-- TokenHub 配额卡片（productivity 配额 + 每日可用规划 + dayTotals 周期汇总，结构与 Qoder 配额卡片一致） -->
+  <!-- TokenHub 配额卡片（productivity 配额 + 每日可用规划 + dayTotals 周期汇总，结构与 Qoder 配额卡片一致；默认视图为 TokenHub，数据加载后显示） -->
   <section class="quota-card quota-card--tokenhub" id="tokenhubCard" style="display:none;">
     <div class="quota-card__main">
       <div class="quota-card__title-row">
         <div class="quota-card__title quota-card__title--tokenhub">
           本周期配额<span class="quota-card__unit">（TokenHub）</span>
         </div>
-        <!-- 右上角：剩余日均可用积分（紧凑单行，大号数字） -->
+        <!-- 右上角：今日已用 / 剩余日均可用（紧凑单行，大号数字对） -->
         <div class="quota-card__daily" id="tokenhubQuotaDaily">
-          <span class="quota-card__daily-label">剩余日均可用</span>
+          <span class="quota-card__daily-label">今日/日均</span>
+          <strong id="tokenhubTodayValue" class="quota-card__daily-today">—</strong>
+          <span class="quota-card__daily-slash">/</span>
           <strong id="tokenhubQuotaDailyValue">—</strong>
           <span class="quota-card__daily-unit">积分</span>
         </div>
