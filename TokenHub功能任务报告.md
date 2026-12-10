@@ -576,7 +576,37 @@ node --check renderer.js tokenhub-renderer.js   # ✅ OK
 
 ---
 
-**实现日期**：2026-12-10（第九轮）
+---
+
+# 第十轮：第七/八/九轮 UI 改动提交推送 master
+
+## 提交与推送记录
+
+**提交**（在 feature 分支完成，7 个文件，+347/-35 行）：
+
+```
+commit 223f9e90c68daccde010534d6e2fe1b53b810125
+feat: UI 三项改进 + 数字格式微调
+
+- TokenHub tab 前置并设为默认视图（tab 顺序 TokenHub | Qoder，body 初始类同步）
+- 修复表格行 hover 时浅灰文字对比度不足（背景加深 #f5f5f5 + 文字加深 #555）
+- 配额卡片右上角改为「今日已用 / 剩余日均」数字对格式（两视图一致）
+- 今日积分取整展示 + 字号调小（14px，CSS 特异性修复确保生效）
+- 剩余日均大号数字取整 + 千分位（分级配色按原始数值判断不变）
+- README 与执行报告同步更新（第七/八/九轮记录）
+```
+
+**推送结果**（均成功）：
+
+- `git push origin feature/qoder-credits-extension`：`7da902f..223f9e9` 推送成功
+- `git push origin master`：本地 master 快进到 `223f9e9` 后推送成功（`7da902f..223f9e9`）
+- 远程确认：`refs/heads/master` 与 `refs/heads/feature/qoder-credits-extension` 均指向 `223f9e9`
+- 工作区状态：`nothing to commit, working tree clean`
+
+---
+
+**实现日期**：2026-12-10（第十轮）
+
 
 
 
