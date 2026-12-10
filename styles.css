@@ -170,6 +170,18 @@ body {
   color: #1a1a1a;
 }
 
+/* 今日已用警示色（今日 vs 剩余日均，原始数值比较）
+   - 今日 > 剩余日均 → 砖红警示
+   - 今日 > 剩余日均 × 70%（且 ≤）→ 赭石警示
+   选择器特异性 3 类 + 1 元素 + 1 类 = 高于上方基础规则，稳定生效 */
+.quota-card__daily strong.quota-card__daily-today--red {
+  color: #cc3d3d;
+}
+
+.quota-card__daily strong.quota-card__daily-today--orange {
+  color: #c87f1a;
+}
+
 /* 斜杠分隔符（弱化） */
 .quota-card__daily-slash {
   font-size: 16px;
@@ -480,9 +492,10 @@ body.view--tokenhub .summary-item--cost {
   white-space: nowrap;
 }
 
-/* 行 hover：背景加深一档（#f5f5f5），与浅灰文字（#9a9a9a）保持足够对比度 */
+/* 行 hover：背景加深到 #ececec（与小计行 #fafafa / 表头 #fafafa 拉开明显色差），
+   文字 #555 在 #ececec 上对比度约 6.9:1，满足 WCAG AA */
 .data-table tr:hover td {
-  background: #f5f5f5;
+  background: #ececec;
 }
 
 /* hover 时浅灰文字加深一档，确保斑马纹/浅灰背景行上文字始终清晰可读 */
@@ -491,10 +504,21 @@ body.view--tokenhub .summary-item--cost {
   color: #555;
 }
 
+/* 分区行 / 小计行显式 hover 规则：
+   自身 background 规则（.row-section td / .row-subtotal td，0,2,1）虽特异性低于
+   通用 hover 规则（0,2,2），但显式声明更稳妥且自文档化 */
+.data-table tr.row-section:hover td,
+.data-table tr.row-subtotal:hover td {
+  background: #ececec;
+}
+
 /* Not Charged 分区行 hover 时文字同步加深（原 #9a9a9a 对比不足） */
 .data-table tr.row-section--not-charged:hover td {
   color: #555;
 }
+
+/* 数据不完整警告行（JS 行内 #fff3cd 底 + #856404 文字，对比度约 6.3:1）：
+   行内背景优先于 hover 背景，保持浅黄警示底不变，文字本身可读，无需干预 */
 
 /* 列宽 */
 .col-date       { width: 90px; }

@@ -311,13 +311,22 @@ function renderTokenHubCard(dayTotals) {
  * 数据未就绪时显示 "—"，由 popup.js 在今日数据到达后调用更新。
  * 数值四舍五入取整展示（如 155.95 → 156），不显示小数。
  *
+ * 警示配色（用原始数值比较，不用取整后的）：
+ *   - 今日已用 > 剩余日均 → 砖红警示（quota-card__daily-today--red）
+ *   - 今日已用 > 剩余日均 × 70%（且 ≤ 剩余日均）→ 赭石警示（quota-card__daily-today--orange）
+ *   - 其他情况（含 dailyAvailable 为 null/undefined 的规划降级）→ 中性黑
+ *
  * @param {number|null} todayCredits - 今日已用积分（null/undefined 显示 "—"）
+ * @param {number|null} [dailyAvailable] - 剩余日均可用积分原始值（null 时不加警示色）
  */
-function updateTokenHubTodayValue(todayCredits) {
+function updateTokenHubTodayValue(todayCredits, dailyAvailable) {
   if (!thDom || !thDom.tokenhubTodayValue) return;
   thDom.tokenhubTodayValue.textContent = (todayCredits === null || todayCredits === undefined)
     ? '—'
     : Math.round(Number(todayCredits) || 0).toLocaleString('en-US');
+
+  // 警示色：今日已用 vs 剩余日均（原始数值比较，共用 QoderRenderer 的判定逻辑）
+  window.QoderRenderer.applyTodayWarnClass(thDom.tokenhubTodayValue, todayCredits, dailyAvailable);
 }
 
 /**

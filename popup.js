@@ -413,6 +413,9 @@ async function loadTokenHubQuota(usageResultPromise) {
     const plan = window.TokenHubQuota.buildTokenHubPlan(quotaData, dailyAvg);
     window.TokenHubRenderer.renderTokenHubQuotaCard(quotaData, plan);
 
+    // 缓存剩余日均并回放今日数字（补警示色，处理 plan 晚于今日数据到达的时序）
+    cacheDailyAvailableForView('tokenhub', plan ? plan.dailyAvailable : null);
+
     // 返回 modeMap 供明细聚合解析模型名
     return window.TokenHubQuota.buildModeNameMap(quotaData);
   } catch (err) {
@@ -423,6 +426,63 @@ async function loadTokenHubQuota(usageResultPromise) {
     }
     // 其他错误：配额卡片保持隐藏，不打断主表格流程
     return null;
+  }
+}
+
+/**
+ * 今日/日均数字对的时序协调缓存
+ *
+ * 背景：今日已用数据（loadXxxData）与配额规划 plan.dailyAvailable
+ * （loadXxxQuota）并行加载、到达顺序不定。警示色需要两边都就绪才能计算。
+ *
+ * 方案：popup.js 缓存两侧最新值（按视图隔离），任一侧到达时都尝试回放更新：
+ *   - 今日数据到达 → updateXxxTodayValue(today, cachedDaily)
+ *   - plan 到达 → 缓存 dailyAvailable 后，若今日值已就绪则重新调用 updateXxxTodayValue
+ */
+const todayDailyCache = {
+  qoder: { today: null, daily: null, todayReady: false },
+  tokenhub: { today: null, daily: null, todayReady: false }
+};
+
+/**
+ * 更新今日数字（带时序协调）
+ *
+ * 今日数据到达时调用：缓存今日值并渲染（传入缓存的 dailyAvailable）。
+ *
+ * @param {string} view - 'qoder' | 'tokenhub'
+ * @param {number|null} todayCredits - 今日已用积分
+ */
+function updateTodayValueForView(view, todayCredits) {
+  const cache = todayDailyCache[view];
+  if (!cache) return;
+  cache.today = todayCredits;
+  cache.todayReady = true;
+  if (view === 'tokenhub') {
+    window.TokenHubRenderer.updateTokenHubTodayValue(todayCredits, cache.daily);
+  } else {
+    window.QoderRenderer.updateQuotaTodayValue(todayCredits, cache.daily);
+  }
+}
+
+/**
+ * 配额规划到达时缓存 dailyAvailable 并回放今日数字
+ *
+ * @param {string} view - 'qoder' | 'tokenhub'
+ * @param {number|null} dailyAvailable - 剩余日均可用积分原始值
+ */
+function cacheDailyAvailableForView(view, dailyAvailable) {
+  const cache = todayDailyCache[view];
+  if (!cache) return;
+  cache.daily = (dailyAvailable === null || dailyAvailable === undefined || isNaN(Number(dailyAvailable)))
+    ? null
+    : Number(dailyAvailable);
+  // 今日值已就绪则回放（补上警示色）
+  if (cache.todayReady) {
+    if (view === 'tokenhub') {
+      window.TokenHubRenderer.updateTokenHubTodayValue(cache.today, cache.daily);
+    } else {
+      window.QoderRenderer.updateQuotaTodayValue(cache.today, cache.daily);
+    }
   }
 }
 
@@ -488,6 +548,9 @@ async function loadQoderQuota() {
     // 计算规划并渲染
     const plan = window.QoderQuota.buildPlan(quotaSummary, dailyAvg);
     window.QoderRenderer.renderQuotaCard(quotaSummary, plan);
+
+    // 缓存剩余日均并回放今日数字（补警示色，处理 plan 晚于今日数据到达的时序）
+    cacheDailyAvailableForView('qoder', plan ? plan.dailyAvailable : null);
   } catch (err) {
     // 登录过期：显示提示 + "去登录"按钮
     if (isAuthError(err)) {
@@ -574,8 +637,8 @@ async function loadQoderData(range) {
       if (cached && cached.aggregated) {
         // 缓存命中，直接渲染
         window.QoderRenderer.renderTable(cached.aggregated, cached.isComplete, range);
-        // 更新配额卡片右上角「今日已用」（缓存数据中含今天时生效）
-        window.QoderRenderer.updateQuotaTodayValue(getQoderTodayCredits(cached.aggregated));
+        // 更新配额卡片右上角「今日已用」（缓存数据中含今天时生效，带缓存的日均做警示色）
+        updateTodayValueForView('qoder', getQoderTodayCredits(cached.aggregated));
         return;
       }
     }
@@ -605,8 +668,8 @@ async function loadQoderData(range) {
     // 渲染表格
     window.QoderRenderer.renderTable(aggregated, isComplete, range);
 
-    // 更新配额卡片右上角「今日已用」（range 含今天时聚合结果含当天数据）
-    window.QoderRenderer.updateQuotaTodayValue(getQoderTodayCredits(aggregated));
+    // 更新配额卡片右上角「今日已用」（range 含今天时聚合结果含当天数据，带缓存的日均做警示色）
+    updateTodayValueForView('qoder', getQoderTodayCredits(aggregated));
 
     // 写入缓存（"今天"不缓存）
     if (range !== 'today') {
@@ -683,8 +746,8 @@ async function loadTokenHubData(range) {
           window.TokenHubAggregator.tokenhubFilterDayTotals(cached.dayTotals, range)
         );
         window.TokenHubRenderer.renderTokenHubTable(aggregated, cached.isComplete, range);
-        // 更新配额卡片右上角「今日已用」（dayTotals 含当天数据）
-        window.TokenHubRenderer.updateTokenHubTodayValue(getTokenHubTodayCredits(cached.dayTotals));
+        // 更新配额卡片右上角「今日已用」（dayTotals 含当天数据，带缓存的日均做警示色）
+        updateTodayValueForView('tokenhub', getTokenHubTodayCredits(cached.dayTotals));
         return;
       }
     }
@@ -723,8 +786,8 @@ async function loadTokenHubData(range) {
     window.TokenHubRenderer.renderTokenHubDayTotals(filteredDayTotals);
     window.TokenHubRenderer.renderTokenHubTable(aggregated, isComplete, range);
 
-    // 更新配额卡片右上角「今日已用」（dayTotals 含当天数据）
-    window.TokenHubRenderer.updateTokenHubTodayValue(getTokenHubTodayCredits(dayTotals));
+    // 更新配额卡片右上角「今日已用」（dayTotals 含当天数据，带缓存的日均做警示色）
+    updateTodayValueForView('tokenhub', getTokenHubTodayCredits(dayTotals));
 
     // 写入缓存（"今天"不缓存）
     if (range !== 'today') {

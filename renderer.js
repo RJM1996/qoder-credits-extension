@@ -412,13 +412,53 @@ function renderQuotaCard(quotaSummary, plan) {
  * 由 popup.js 在今日数据到达后调用更新。
  * 数值四舍五入取整展示（如 155.95 → 156），不显示小数。
  *
+ * 警示配色（用原始数值比较，不用取整后的）：
+ *   - 今日已用 > 剩余日均 → 砖红警示（quota-card__daily-today--red）
+ *   - 今日已用 > 剩余日均 × 70%（且 ≤ 剩余日均）→ 赭石警示（quota-card__daily-today--orange）
+ *   - 其他情况（含 dailyAvailable 为 null/undefined 的规划降级）→ 中性黑
+ *
  * @param {number|null} todayCredits - 今日已用积分（null/undefined 显示 "—"）
+ * @param {number|null} [dailyAvailable] - 剩余日均可用积分原始值（null 时不加警示色）
  */
-function updateQuotaTodayValue(todayCredits) {
+function updateQuotaTodayValue(todayCredits, dailyAvailable) {
   if (!dom || !dom.quotaTodayValue) return;
   dom.quotaTodayValue.textContent = (todayCredits === null || todayCredits === undefined)
     ? '—'
     : Math.round(Number(todayCredits) || 0).toLocaleString('en-US');
+
+  // 警示色：今日已用 vs 剩余日均（原始数值比较）
+  applyTodayWarnClass(dom.quotaTodayValue, todayCredits, dailyAvailable);
+}
+
+/**
+ * 给今日数字元素应用/移除警示类（Qoder / TokenHub 两视图共用逻辑）
+ *
+ * 规则：
+ *   today > dailyAvailable            → quota-card__daily-today--red（砖红）
+ *   today > dailyAvailable × 0.7 且 ≤ → quota-card__daily-today--orange（赭石）
+ *   其他（含任一值为 null/undefined）→ 移除全部警示类（中性黑）
+ *
+ * @param {HTMLElement} el - 今日数字元素
+ * @param {number|null} today - 今日已用原始值
+ * @param {number|null} dailyAvailable - 剩余日均原始值
+ */
+function applyTodayWarnClass(el, today, dailyAvailable) {
+  if (!el) return;
+  el.classList.remove('quota-card__daily-today--red', 'quota-card__daily-today--orange');
+
+  if (today === null || today === undefined) return;
+  if (dailyAvailable === null || dailyAvailable === undefined) return;
+
+  const t = Number(today) || 0;
+  const d = Number(dailyAvailable);
+  if (isNaN(d)) return;
+
+  if (t > d) {
+    el.classList.add('quota-card__daily-today--red');
+  } else if (t > d * 0.7) {
+    el.classList.add('quota-card__daily-today--orange');
+  }
+  // 其他情况保持中性黑（警示类已移除）
 }
 
 // 暴露到全局
@@ -430,5 +470,6 @@ window.QoderRenderer = {
   renderTable,
   renderQuotaCard,
   updateQuotaTodayValue,
+  applyTodayWarnClass,
   hideAllStates
 };

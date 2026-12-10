@@ -605,7 +605,84 @@ feat: UI 三项改进 + 数字格式微调
 
 ---
 
-**实现日期**：2026-12-10（第十轮）
+---
+
+# 第十一轮：今日数字超日均警示配色 + hover 高亮可读性修复
+
+## 概述
+
+两个需求：① 今日已用数字按与剩余日均的关系加红/橙警示色（两视图一致）；② 修复表格行 hover 背景高亮看不清的问题。
+
+## 需求 1：今日数字警示色
+
+### 规则（用原始数值比较，不用取整后的）
+
+| 条件 | 今日数字颜色 |
+| --- | --- |
+| 今日已用 > 剩余日均 | 砖红 `#cc3d3d`（`--red`） |
+| 今日已用 > 剩余日均 × 70%（且 ≤） | 赭石 `#c87f1a`（`--orange`） |
+| 其他（含 dailyAvailable 为 null 的规划降级） | 中性黑 `#1a1a1a` |
+
+### 时序协调方案（今日数据与 plan 到达顺序不定）
+
+popup.js 新增 `todayDailyCache`（按视图隔离缓存 today / daily 两值）+ 两个协调函数：
+
+- `updateTodayValueForView(view, today)`：今日数据到达时缓存并渲染（传入缓存的 daily）
+- `cacheDailyAvailableForView(view, daily)`：plan 到达时缓存 daily，若今日值已就绪则**回放** `updateXxxTodayValue` 补上警示色
+
+任一侧后到达都会触发重算，两边都就绪后警示色必然正确。
+
+### 改动清单
+
+| 文件 | 改动说明 |
+| --- | --- |
+| `renderer.js` | `updateQuotaTodayValue` 增加第二参数 `dailyAvailable`；新增共用判定函数 `applyTodayWarnClass(el, today, dailyAvailable)`（加/移除 `--red` / `--orange` 类，null 值不加色）并暴露到全局 |
+| `tokenhub-renderer.js` | `updateTokenHubTodayValue` 增加第二参数，内部复用 `QoderRenderer.applyTodayWarnClass`（两视图判定逻辑单一来源） |
+| `popup.js` | 新增 `todayDailyCache` / `updateTodayValueForView` / `cacheDailyAvailableForView`；`loadQoderQuota` / `loadTokenHubQuota` 渲染 plan 后缓存 daily 并回放；4 处今日更新调用点改为 `updateTodayValueForView` |
+| `styles.css` | 新增 `.quota-card__daily strong.quota-card__daily-today--red { color: #cc3d3d }` 与 `--orange { color: #c87f1a }`（选择器特异性高于基础 14px 规则，避免重蹈第九轮特异性覆辙） |
+
+## 需求 2：hover 高亮可读性修复
+
+### 排查结论
+
+1. **分区/小计行背景覆盖**：`.row-section td`（0,2,1）vs `.data-table tr:hover td`（0,2,2），通用 hover 理论可覆盖，但显式声明更稳妥——新增 `.data-table tr.row-section:hover td, .data-table tr.row-subtotal:hover td { background: #ececec }`
+2. **表头 sticky**：th 背景 `#fafafa`、无 hover 规则命中 th，不受影响（确认无需改动）
+3. **色差过小（主因）**：hover `#f5f5f5` vs 小计行 `#fafafa` 肉眼难辨 → hover 背景加深到 `#ececec`（文字 `#555` 对比度约 6.9:1，满足 WCAG AA）
+4. **行内背景干扰**：仅数据不完整警告行有行内 `#fff3cd` 底 + `#856404` 文字（对比度约 6.3:1 本身可读），行内背景优先于 hover 属预期（保持警示黄底更合理），不干预
+5. **数字列/模型列**：hover 文字加深规则 `tr:hover td { color: #555 }` 覆盖所有列（含右对齐数字列），统一加深
+
+### 改动清单（styles.css）
+
+- `.data-table tr:hover td` 背景 `#f5f5f5` → `#ececec`
+- 新增分区行/小计行显式 hover 背景规则（同 `#ececec`）
+- 保留既有 hover 文字加深（`#555`）与 not-charged 分区行加深规则
+
+## 验证方式
+
+### 静态验证（已执行）
+
+```bash
+node --check renderer.js tokenhub-renderer.js popup.js   # ✅ OK
+# CSS 断言：警示色规则存在（--red #cc3d3d / --orange #c87f1a，高特异性选择器）；
+# hover 背景 #ececec；分区/小计行显式 hover 规则存在；旧 #f5f5f5 已清除；括号配对 OK
+# JS 断言：todayDailyCache/updateTodayValueForView/cacheDailyAvailableForView 存在，
+# 4 处调用点已替换，applyTodayWarnClass 两视图共用
+```
+
+### 手动功能验证（Chrome 重新加载插件后）
+
+1. 今日已用 < 剩余日均 × 70%：今日数字中性黑
+2. 今日已用在 70%~100% 区间：今日数字赭石橙
+3. 今日已用 > 剩余日均：今日数字砖红
+4. 刷新 popup 多次（今日数据与 plan 到达顺序随机）：警示色始终正确（时序回放生效）
+5. 规划降级（无 30 天数据）时今日数字保持中性黑
+6. 表格 hover：普通行、Charged/Not Charged 分区行、小计行背景均明显加深（#ececec），文字清晰；表头不受影响
+7. 回归：剩余日均分级配色、14px/22px 字号层级、取整展示均不变
+
+---
+
+**实现日期**：2026-12-10（第十一轮）
+
 
 
 
