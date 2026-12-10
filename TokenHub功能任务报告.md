@@ -681,7 +681,37 @@ node --check renderer.js tokenhub-renderer.js popup.js   # ✅ OK
 
 ---
 
-**实现日期**：2026-12-10（第十一轮）
+---
+
+# 第十二轮：第十一轮改动提交推送 master
+
+## 提交与推送记录
+
+**提交**（在 feature 分支完成，5 个文件，+227/-13 行）：
+
+```
+commit 9e6fe25aada16b51cb25d3e64c2b8983a207dcf2
+feat: 今日数字超日均警示配色 + hover 高亮可读性修复
+
+- 今日已用数字按与剩余日均关系三级配色：超日均砖红 / 超 70% 赭石 / 其他中性黑（原始数值比较）
+- 时序协调：popup.js 缓存今日值与日均值，任一侧后到达回放重算，警示色始终正确
+- applyTodayWarnClass 判定逻辑两视图共用（单一来源）
+- hover 背景加深至 #ececec（与小计行 #fafafa 拉开明显色差，文字对比度 6.9:1）
+- 新增分区行/小计行显式 hover 规则，所有行类型 hover 变化明显且文字清晰
+- 执行报告追加第十一轮记录
+```
+
+**推送结果**（均成功）：
+
+- `git push origin feature/qoder-credits-extension`：`cc2ffe1..9e6fe25` 推送成功
+- `git push origin master`：本地 master 快进到 `9e6fe25` 后推送成功（`cc2ffe1..9e6fe25`）
+- 远程确认：`refs/heads/master` 与 `refs/heads/feature/qoder-credits-extension` 均指向 `9e6fe25`
+- 工作区状态：`nothing to commit, working tree clean`
+
+---
+
+**实现日期**：2026-12-10（第十二轮）
+
 
 
 
