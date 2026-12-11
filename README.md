@@ -13,19 +13,22 @@
 - 🏷️ 按模型类别分组（GPT-4、Claude、Performance 等）
 - ✅ 区分 Charged（已计费）/ Not Charged（未计费）
 - 🎯 **本周期配额卡片**：已用 / 总量 / 剩余 / 使用率 + 进度条（使用率 ≥80% 转警示赭石色）
-- 🧮 **每日可用量规划**：基于每月 23 号 0 点重置规则 + 近 30 天日均用量，预估积分是否够用到重置日；右上角大号显示「今日已用 / 剩余日均」积分对（今日已用中性黑，剩余日均 <300 砖红 / 300-700 赭石 / ≥700 品牌绿），并给出高/低倍率模型使用建议
+- 🧮 **每日可用量规划**：基于每月 23 号 0 点重置规则 + 近 30 天日均用量，预估积分是否够用到重置日；并给出高/低倍率模型使用建议
+- 🔮 **今日剩余预估**：`todayRemaining = min(周期剩余, max(基础日额度, 日均×未来时段系数×安全系数) − 今日已用)`，其中未来时段系数来自近 30 天日内 24 小时消耗曲线（样本 <7 天降级为 0.5）；右上角大号显示「今日已用 / 预计还能用」积分对（今日已用中性黑，预估 <300 砖红 / 300-700 赭石 / ≥700 品牌绿；今日已用超今日预算 70%/100% 转赭石/砖红警示），文案行附剩余时段节奏与置信度
 - 🔐 **登录过期跳转**：登录态失效（401/403）时一键跳转 qoder.com/account/usage 重新登录
 
 ### TokenHub 视图
 
-- 🔀 顶部 `TokenHub | Qoder` tab 一键切换（**默认 TokenHub 视图**），显示与交互与 Qoder 视图保持一致
+- 🔀 顶部 `TokenHub | Qoder | 模型` 三 tab 一键切换（**默认 TokenHub 视图**），显示与交互与 Qoder 视图保持一致
 - 📊 按天聚合展示 TokenHub 积分用量：日期、模型类别、积分（consumeCredits 求和）、调用次数
 - 🏷️ **模型名称映射**：明细的 modeCode 通过额度接口 `productivity.modes` 映射为具体模型名（如 "Deepseek-v4.1-flash-1017"、"旗舰（Ultra）"），未命中回退 appName（如 "Codex"）
 - 📅 时间筛选（今天/昨天/近7天/近30天）复用现有交互，按 chargedAt 本地过滤
 - 📈 汇总统计：总积分、总调用、日均积分、日均调用（TokenHub 无花费字段，花费列与花费汇总项自动隐藏）
 - 🎯 **本周期配额卡片**：已用 / 总量 / 剩余 / 使用率 + 进度条（使用率 ≥80% 转警示赭石色），数据取额度接口 `productivity` 的 used/total/remaining/percent
-- 🧮 **每日可用量规划**：基于额度接口 `cycle`（每月 23 号重置，优先取 dateTo 周期截止日）+ 近 30 天日均用量预估积分是否够用到重置日；右上角大号显示「今日已用 / 剩余日均」积分对（今日已用中性黑，剩余日均 <300 砖红 / 300-700 赭石 / ≥700 品牌绿）
-- 🗂️ **周期用量汇总**：dayTotals 汇总（周期总积分 / 总调用 / 活跃天数 / 单日峰值）展示在配额卡片下方
+- 🧮 **每日可用量规划**：基于额度接口 `cycle`（每月 23 号重置，优先取 dateTo 周期截止日）+ 近 30 天日均用量预估积分是否够用到重置日
+- 🔮 **今日剩余预估**：与 Qoder 视图同款算法（数值保留 1 位小数），右上角大号显示「今日已用 / 预计还能用」积分对，文案行附剩余时段节奏与置信度
+- 🗂️ **周期用量汇总**：dayTotals 汇总（周期总积分 / 总调用 / 活跃天数 / 单日峰值）展示在配额卡片下方；时间筛选为「今天」时整行隐藏（周期统计对单日无意义）
+- 🤖 **可用模型视图**（第三个 tab）：展示额度接口 `productivity.modes` 返回的可用模型，按名称关键词自动分组（档位 / DeepSeek / Qwen / GLM / Kimi / MiniMax / 其他，未命中归「其他」），分组双列网格布局；每组默认收起显示前 5 个，点击「展开全部 N 个」展开（滚动容器限高）；图标加载失败自动换首字母占位块；配额数据未加载时自动触发请求，登录过期可一键跳转 TokenHub 登录页
 - 🔐 **登录过期跳转**：登录态失效（401/403 或 errorCode 非 0）时一键跳转 token-hub.alibaba-inc.com/bridge/usage/analytics 重新登录
 
 ## UI 配色
@@ -75,13 +78,13 @@ qoder-credits-extension/
 ├── popup.html               # popup 页面骨架（含视图切换 tab）
 ├── popup.js                 # 入口控制器（视图切换 + 数据加载分发 + background 通信 + generation 竞态保护）
 ├── api.js                   # Qoder API 请求与分页模块（含配额接口）
-├── aggregator.js            # Qoder 数据聚合模块
-├── quota.js                 # Qoder 配额计算模块（重置日/每日可用规划）
-├── renderer.js              # Qoder 渲染模块（表格+配额卡片+公共状态）
+├── aggregator.js            # Qoder 数据聚合模块（按天聚合 + 日内小时曲线 aggregateHourly）
+├── quota.js                 # Qoder 配额计算模块（重置日/每日可用规划/今日剩余预估 buildTodayEstimate）
+├── renderer.js              # Qoder 渲染模块（表格+配额卡片+今日预估+公共状态）
 ├── tokenhub-api.js          # TokenHub API 请求与分页模块（含额度接口，popup/worker 双环境兼容）
-├── tokenhub-quota.js        # TokenHub 配额计算模块（周期重置日/每日可用规划/模型名映射）
-├── tokenhub-aggregator.js   # TokenHub 数据聚合与时间过滤模块
-├── tokenhub-renderer.js     # TokenHub 渲染模块（表格+配额卡片+dayTotals 汇总）
+├── tokenhub-quota.js        # TokenHub 配额计算模块（周期重置日/每日可用规划/今日剩余预估/模型名映射）
+├── tokenhub-aggregator.js   # TokenHub 数据聚合与时间过滤模块（含日内小时曲线 tokenhubAggregateHourly）
+├── tokenhub-renderer.js     # TokenHub 渲染模块（表格+配额卡片+今日预估+dayTotals 汇总+模型视图渲染）
 ├── styles.css               # 样式（极简黑白 + 品牌色点缀，方案 B）
 ├── icons/                   # 图标
 │   ├── icon16.png
@@ -90,6 +93,9 @@ qoder-credits-extension/
 ├── 配色方案预览.html          # 设计存档（配色方案对比预览）
 ├── 配色方案预览2.html         # 设计存档（配色方案对比预览）
 ├── TokenHub功能任务报告.md    # TokenHub 功能开发执行报告（含各轮迭代记录）
+├── 功能优化调研方案.md        # 今日剩余预估 + 模型推荐调研方案（模型推荐未实施）
+├── 简化实现方案.md            # 今日剩余预估 + 模型列表展示实现方案（本次实施依据）
+├── 功能实现任务报告.md        # 本次功能实现执行报告（改动清单/验收自查/遗留问题）
 └── README.md
 ```
 

@@ -7,13 +7,15 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body class="view--tokenhub">
-  <!-- 标题栏（左侧标题 + 中间偏左视图切换 tab：TokenHub | Qoder，默认 TokenHub） -->
+  <!-- 标题栏（左侧标题 + 中间偏左视图切换 tab：TokenHub | Qoder | 模型，默认 TokenHub） -->
   <header class="header">
     <h1 class="header__title">积分用量</h1>
     <nav class="view-tabs" id="viewTabs" role="tablist" aria-label="数据源切换">
       <button class="view-tab view-tab--active" data-view="tokenhub" role="tab" aria-selected="true">TokenHub</button>
       <span class="view-tabs__divider" aria-hidden="true">|</span>
       <button class="view-tab" data-view="qoder" role="tab" aria-selected="false">Qoder</button>
+      <span class="view-tabs__divider" aria-hidden="true">|</span>
+      <button class="view-tab" data-view="models" role="tab" aria-selected="false">模型</button>
     </nav>
   </header>
 
@@ -26,7 +28,7 @@
         </div>
         <!-- 右上角：今日已用 / 剩余日均可用（紧凑单行，大号数字对） -->
         <div class="quota-card__daily" id="quotaDaily">
-          <span class="quota-card__daily-label">今日/日均</span>
+          <span class="quota-card__daily-label">今日/预计还能用</span>
           <strong id="quotaTodayValue" class="quota-card__daily-today">—</strong>
           <span class="quota-card__daily-slash">/</span>
           <strong id="quotaDailyValue">—</strong>
@@ -68,7 +70,7 @@
         </div>
         <!-- 右上角：今日已用 / 剩余日均可用（紧凑单行，大号数字对） -->
         <div class="quota-card__daily" id="tokenhubQuotaDaily">
-          <span class="quota-card__daily-label">今日/日均</span>
+          <span class="quota-card__daily-label">今日/预计还能用</span>
           <strong id="tokenhubTodayValue" class="quota-card__daily-today">—</strong>
           <span class="quota-card__daily-slash">/</span>
           <strong id="tokenhubQuotaDailyValue">—</strong>
@@ -98,8 +100,8 @@
         <div class="quota-progress__bar quota-progress__bar--tokenhub" id="tokenhubQuotaProgressBar"></div>
       </div>
       <p class="quota-card__plan" id="tokenhubQuotaPlan"></p>
-      <!-- dayTotals 周期汇总（保留原有信息，展示在配额卡片下方） -->
-      <div class="quota-card__stats quota-card__stats--daytotals">
+      <!-- dayTotals 周期汇总（保留原有信息，展示在配额卡片下方；「今天」时间范围下整行隐藏） -->
+      <div class="quota-card__stats quota-card__stats--daytotals" id="tokenhubDayTotalsRow">
         <span class="quota-stat">
           <span class="quota-stat__label">周期总积分</span>
           <strong id="tokenhubCycleCredits">—</strong>
@@ -117,6 +119,26 @@
           <strong id="tokenhubCyclePeak">—</strong>
         </span>
       </div>
+    </div>
+  </section>
+
+  <!-- 可用模型视图（第三个 tab，独立于配额卡片；数据来自 quota-summary 的 productivity.modes） -->
+  <section class="model-view" id="modelView" style="display:none;">
+    <div class="model-list model-list--standalone" id="tokenhubModelList" style="display:none;">
+      <div class="model-list__header">
+        <span class="model-list__title">可用模型<span class="model-list__count" id="tokenhubModelCount"></span></span>
+        <button type="button" class="model-list__toggle" id="tokenhubModelToggle" aria-expanded="false">展开全部 ▾</button>
+      </div>
+      <div class="model-list__items" id="tokenhubModelItems"></div>
+    </div>
+    <!-- 模型视图空态/加载/错误提示（与主内容区 state 样式复用） -->
+    <div class="state state--loading" id="modelLoadingState" style="display:none;">
+      <div class="spinner"></div>
+      <p class="state__text" id="modelLoadingText">加载中…</p>
+    </div>
+    <div class="state state--error" id="modelErrorState" style="display:none;">
+      <p class="state__text" id="modelErrorText">出错了</p>
+      <button class="btn-login" id="modelLoginBtn" style="display:none;">去登录</button>
     </div>
   </section>
 

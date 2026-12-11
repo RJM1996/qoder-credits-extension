@@ -69,7 +69,10 @@ body {
   color: #fff;
 }
 
-.view-tab--active {
+/* 选中态 tab hover 不变化（修复：.view-tab:hover 特异性高于 --active，
+   导致选中 tab hover 时白底上文字变白不可见） */
+.view-tab--active,
+.view-tab--active:hover {
   background: #fff;
   border-color: #fff;
   color: #232323;
@@ -579,4 +582,214 @@ body.view--tokenhub .summary-item--cost {
 
 .content::-webkit-scrollbar-thumb:hover {
   background: #ccc;
+}
+
+/* ---------- 可用模型列表（TokenHub 配额卡片内，productivity.modes） ---------- */
+.model-list {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #e5e5e5; /* 与卡片内区块分隔 */
+}
+
+.model-list__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.model-list__title {
+  font-size: 11px;
+  color: #9a9a9a; /* 与 .quota-stat__label 同款小号灰字 */
+  letter-spacing: 0.3px;
+}
+
+.model-list__count {
+  color: #9a9a9a;
+}
+
+/* 展开/收起按钮（品牌绿点缀，hover 下划线，与去登录按钮同风格） */
+.model-list__toggle {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 11px;
+  color: #2f7a32;
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+.model-list__toggle:hover {
+  text-decoration: underline;
+}
+
+.model-list__toggle:focus-visible {
+  outline: 1px solid #2f7a32;
+  outline-offset: 1px;
+}
+
+/* 模型行容器：收起态无高度限制（CSS 隐藏每组第 6 行起），展开态滚动容器 */
+.model-list__items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* ---------- 模型分组（按名称关键词归类，双列网格利用 600px 宽度） ---------- */
+.model-list__items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  align-items: start;
+}
+
+/* 分组容器 */
+.model-group {
+  min-width: 0; /* grid 子项内容截断必需 */
+}
+
+/* 分组标题（小号灰字 + 组内数量，与 .quota-stat__label 同风格） */
+.model-group__title {
+  font-size: 11px;
+  color: #9a9a9a;
+  letter-spacing: 0.3px;
+  margin-bottom: 4px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid #ececec;
+}
+
+/* 组内模型行容器（单列） */
+.model-group__items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 收起态：每组只显示前 5 行（MODEL_LIST_COLLAPSED_COUNT 对应） */
+.model-list:not(.model-list--expanded) .model-group__items .model-list__item:nth-child(n+6) {
+  display: none;
+}
+
+/* 展开态：滚动容器，高度硬上限（约 7 行可见，防挤出视口） */
+.model-list--expanded .model-list__items {
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+/* 展开态滚动条（与 .content 滚动条同款细样式） */
+.model-list--expanded .model-list__items::-webkit-scrollbar {
+  width: 4px;
+}
+
+.model-list--expanded .model-list__items::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.model-list--expanded .model-list__items::-webkit-scrollbar-thumb {
+  background: #ddd;
+  border-radius: 2px;
+}
+
+.model-list--expanded .model-list__items::-webkit-scrollbar-thumb:hover {
+  background: #ccc;
+}
+
+/* 模型行：20px 图标 + 名称（ellipsis 截断，title 悬停全名） */
+.model-list__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  min-height: 24px;
+}
+
+.model-list__icon {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.model-list__icon img {
+  display: block;
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+/* 图标加载失败的首字母占位块（浅灰底 + 居中深灰首字母） */
+.model-list__icon-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: #f0f0f0;
+  color: #6b6b6b;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.model-list__name {
+  flex: 1;
+  min-width: 0; /* flex 子项 ellipsis 生效必需 */
+  font-size: 12px;
+  color: #1a1a1a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 模型视图（第三个 tab：可用模型列表独立页） ---------- */
+/* body 加 view--models 类时隐藏时间筛选/汇总行/明细表格（纯模型列表页） */
+body.view--models .range-bar,
+body.view--models .summary-bar,
+body.view--models .content {
+  display: none;
+}
+
+/* 模型视图容器（独立于配额卡片，占主内容区位置） */
+.model-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px;
+}
+
+/* 独立视图中的模型列表（从配额卡片内迁移，去掉卡片内分隔线样式） */
+.model-list--standalone {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+/* 独立视图标题行稍大（脱离卡片语境后作为页面主标题） */
+.model-list--standalone .model-list__title {
+  font-size: 12px;
+  color: #1a1a1a;
+  font-weight: 600;
+}
+
+/* 独立视图展开态：高度上限放宽（页面级滚动由 .model-view 承担，
+   列表内部滚动保留 160px 上限防超长列表占满视口） */
+.model-list--standalone .model-list__items {
+  max-height: none;
+}
+
+.model-list--standalone.model-list--expanded .model-list__items {
+  max-height: 340px;
+}
+
+/* 模型视图空态/加载/错误（复用 .state 样式族） */
+.model-view .state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 0;
 }

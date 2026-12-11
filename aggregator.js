@@ -273,9 +273,63 @@ function aggregate(records) {
   };
 }
 
+/**
+ * 按小时聚合近 30 天明细，生成日内消耗分布曲线（今日剩余预估用）
+ *
+ * 处理流程：
+ *   1. 遍历 records，按 begin_at（毫秒时间戳）取本地小时（0-23）
+ *   2. 统计每个小时的累计积分与出现天数（去重：同一天同一小时只计 1 个样本天）
+ *   3. 归一化：curve[h] = hourCredits[h] / totalCredits（和为 1）
+ *
+ * @param {Array} records - 原始记录数组（来自 api.js fetchAllRecords）
+ * @returns {{curve: number[], sampleDays: number, totalCredits: number}}
+ *   curve：24 长度归一化数组（无数据时全 0）；sampleDays：有消耗记录的天数；
+ *   totalCredits：参与聚合的总积分（0 表示无数据）
+ */
+function aggregateHourly(records) {
+  const hourCredits = new Array(24).fill(0);
+  const dayHourSeen = new Set(); // "date|hour" 去重，统计样本天数
+  let totalCredits = 0;
+
+  if (records && records.length > 0) {
+    for (const record of records) {
+      const ts = safeNum(record.begin_at) || safeNum(record.time);
+      if (!ts) continue;
+      const d = new Date(ts);
+      if (isNaN(d.getTime())) continue;
+
+      const credits = safeNum(record.credits);
+      if (credits <= 0) continue; // 零消耗记录不参与曲线
+
+      const hour = d.getHours();
+      const dateStr = timestampToDateStr(ts);
+      hourCredits[hour] += credits;
+      totalCredits += credits;
+      dayHourSeen.add(`${dateStr}|${hour}`);
+    }
+  }
+
+  // 样本天数 = 不同日期数（从 "date|hour" 集合提取日期去重）
+  const days = new Set();
+  for (const key of dayHourSeen) {
+    days.add(key.split('|')[0]);
+  }
+
+  const curve = totalCredits > 0
+    ? hourCredits.map(c => c / totalCredits)
+    : new Array(24).fill(0);
+
+  return {
+    curve,
+    sampleDays: days.size,
+    totalCredits
+  };
+}
+
 // 暴露到全局
 window.QoderAggregator = {
   aggregate,
+  aggregateHourly,
   timestampToDateStr,
   safeNum,
   isCharged

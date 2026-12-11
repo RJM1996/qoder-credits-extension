@@ -235,9 +235,63 @@ function tokenhubDateStrFromTs(ts) {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * 按小时聚合 TokenHub 明细，生成日内消耗分布曲线（今日剩余预估用）
+ *
+ * 处理流程：
+ *   1. 遍历 items，按 chargedAt（ISO 8601）取本地小时（0-23）
+ *   2. 统计每个小时的累计积分与出现天数（去重：同一天同一小时只计 1 个样本天）
+ *   3. 归一化：curve[h] = hourCredits[h] / totalCredits（和为 1）
+ *
+ * @param {Array} items - TokenHub 明细数组（来自 fetchTokenHubUsage）
+ * @returns {{curve: number[], sampleDays: number, totalCredits: number}}
+ *   curve：24 长度归一化数组（无数据时全 0）；sampleDays：有消耗记录的天数；
+ *   totalCredits：参与聚合的总积分（0 表示无数据）
+ */
+function tokenhubAggregateHourly(items) {
+  const hourCredits = new Array(24).fill(0);
+  const dayHourSeen = new Set(); // "date|hour" 去重，统计样本天数
+  let totalCredits = 0;
+
+  if (items && items.length > 0) {
+    for (const item of items) {
+      if (!item || !item.chargedAt) continue;
+      const ts = new Date(item.chargedAt).getTime();
+      if (isNaN(ts)) continue;
+
+      const credits = tokenhubSafeNum(item.consumeCredits);
+      if (credits <= 0) continue; // 零消耗记录不参与曲线
+
+      const d = new Date(ts);
+      const hour = d.getHours();
+      const dateStr = tokenhubDateStrFromTs(ts);
+      hourCredits[hour] += credits;
+      totalCredits += credits;
+      dayHourSeen.add(`${dateStr}|${hour}`);
+    }
+  }
+
+  // 样本天数 = 不同日期数
+  const days = new Set();
+  for (const key of dayHourSeen) {
+    days.add(key.split('|')[0]);
+  }
+
+  const curve = totalCredits > 0
+    ? hourCredits.map(c => c / totalCredits)
+    : new Array(24).fill(0);
+
+  return {
+    curve,
+    sampleDays: days.size,
+    totalCredits
+  };
+}
+
 // 暴露到全局
 window.TokenHubAggregator = {
   tokenhubAggregate,
+  tokenhubAggregateHourly,
   tokenhubFilterByRange,
   tokenhubFilterDayTotals,
   tokenhubDateStr,

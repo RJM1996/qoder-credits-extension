@@ -237,15 +237,16 @@ function openLoginPage() {
 }
 
 /**
- * 切换视图（Qoder / TokenHub）
+ * 切换视图（Qoder / TokenHub / 模型）
  *
  * 处理内容：
  *   1. 更新 tab 按钮 active 状态与 aria-selected
  *   2. body 加/移除 view--tokenhub 类（CSS 控制花费列/汇总项隐藏）
- *   3. 切换卡片区域：Qoder 显示配额卡片，TokenHub 显示 dayTotals 汇总卡片
- *   4. 触发当前时间范围的数据加载
+ *   3. 切换卡片区域：Qoder 显示配额卡片，TokenHub 显示 dayTotals 汇总卡片，
+ *      模型视图显示独立的模型列表页（隐藏配额卡片/时间筛选/汇总/表格）
+ *   4. 触发当前时间范围的数据加载（模型视图不加载明细）
  *
- * @param {string} view - 'qoder' | 'tokenhub'
+ * @param {string} view - 'qoder' | 'tokenhub' | 'models'
  */
 function switchView(view) {
   if (view === currentView) return; // 已选中，不重复处理
@@ -259,17 +260,29 @@ function switchView(view) {
     btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
   });
 
-  // body 类切换（CSS 隐藏 TokenHub 视图的花费列与花费汇总项）
+  // body 类切换（CSS 隐藏 TokenHub 视图的花费列与花费汇总项；
+  // 模型视图隐藏时间筛选/汇总行/明细表格）
   document.body.classList.toggle('view--tokenhub', view === 'tokenhub');
+  document.body.classList.toggle('view--models', view === 'models');
 
   // 切换卡片区域
   const quotaCard = document.getElementById('quotaCard');
   const tokenhubCard = document.getElementById('tokenhubCard');
+  const modelView = document.getElementById('modelView');
   if (view === 'tokenhub') {
     if (quotaCard) quotaCard.style.display = 'none';
     if (tokenhubCard) tokenhubCard.style.display = 'none'; // 数据加载后由 renderTokenHubCard 显示
+    if (modelView) modelView.style.display = 'none';
+  } else if (view === 'models') {
+    // 模型视图：隐藏两个配额卡片，显示模型视图容器（内容由 loadModelView 填充）
+    if (quotaCard) quotaCard.style.display = 'none';
+    if (tokenhubCard) tokenhubCard.style.display = 'none';
+    if (modelView) modelView.style.display = 'block';
+    loadModelView();
+    return; // 模型视图不加载明细/配额卡片
   } else {
     if (tokenhubCard) tokenhubCard.style.display = 'none';
+    if (modelView) modelView.style.display = 'none';
     // 配额卡片由 loadQuota 重新渲染显示
   }
 
@@ -281,21 +294,97 @@ function switchView(view) {
 }
 
 /**
- * 获取近 30 天日均积分（用于配额规划）
+ * 模型视图加载状态（避免重复请求：配额数据已含 modes 时直接复用）
+ */
+const modelViewState = {
+  loaded: false,      // 是否已成功渲染过模型列表
+  loading: false,     // 是否正在加载（防重复触发）
+  lastError: null     // 最近一次错误（含 status，登录过期判断用）
+};
+
+/**
+ * 加载模型视图（第三个 tab：可用模型列表）
+ *
+ * 数据来源：quota-summary 接口的 productivity.modes（与配额卡片同一接口）。
+ * 加载策略：
+ *   1. 已成功加载过 → 直接显示（popup 生命周期内数据不变，避免重复请求）
+ *   2. 未加载 → 经 background 请求 tokenhub-quota，成功后渲染模型列表
+ *   3. 失败 → 显示错误提示；登录过期（401/403）显示「去登录」按钮
+ *   （跳转 TokenHub 登录页，复用 openLoginPage 逻辑）
+ */
+async function loadModelView() {
+  const listEl = document.getElementById('tokenhubModelList');
+  const loadingEl = document.getElementById('modelLoadingState');
+  const errorEl = document.getElementById('modelErrorState');
+  const errorTextEl = document.getElementById('modelErrorText');
+  const loginBtn = document.getElementById('modelLoginBtn');
+
+  // 已成功加载：直接显示列表（隐藏空态）
+  if (modelViewState.loaded) {
+    if (listEl) listEl.style.display = 'block';
+    if (loadingEl) loadingEl.style.display = 'none';
+    if (errorEl) errorEl.style.display = 'none';
+    return;
+  }
+
+  // 加载中：显示 loading（防重复触发）
+  if (modelViewState.loading) return;
+  modelViewState.loading = true;
+
+  if (listEl) listEl.style.display = 'none';
+  if (errorEl) errorEl.style.display = 'none';
+  if (loadingEl) loadingEl.style.display = 'flex';
+
+  try {
+    const quotaData = await requestTokenHub('tokenhub-quota');
+    const modes = (quotaData && quotaData.productivity && quotaData.productivity.modes) || [];
+    window.TokenHubRenderer.renderTokenHubModelList(modes);
+
+    // 空列表：显示提示（接口正常但无可用模型）
+    if (modes.length === 0) {
+      if (errorTextEl) errorTextEl.textContent = '暂无可用模型数据';
+      if (errorEl) errorEl.style.display = 'flex';
+    } else {
+      modelViewState.loaded = true;
+    }
+  } catch (err) {
+    // 加载失败：显示错误提示；登录过期显示「去登录」
+    modelViewState.lastError = err;
+    const isAuth = isAuthError(err);
+    if (errorTextEl) errorTextEl.textContent = isAuth ? '登录已过期' : (err.message || '加载失败，请重试');
+    if (loginBtn) loginBtn.style.display = isAuth ? 'inline-block' : 'none';
+    if (errorEl) errorEl.style.display = 'flex';
+  } finally {
+    modelViewState.loading = false;
+    if (loadingEl) loadingEl.style.display = 'none';
+  }
+}
+
+/**
+ * 获取近 30 天日均积分与日内消耗曲线（用于配额规划与今日剩余预估）
  *
  * 优先复用 30days 面板缓存；未命中时单独拉取近 30 天数据计算。
- * 拉取失败或无数据时返回 null（规划降级为"无法预估"）。
+ * 拉取失败或无数据时返回 null（规划与预估降级）。
  *
- * @returns {Promise<number|null>} 日均积分，无数据/失败返回 null
+ * 返回结构（相对旧版增量扩展，旧调用方只取 dailyAvg 字段不受影响）：
+ *   { dailyAvg: number, hourCurve: {curve: number[24], sampleDays: number}, sampleDays: number }
+ *   hourCurve 由 records 按本地小时聚合而来（aggregateHourly）；
+ *   缓存命中但缓存中无 hourCurve 字段（旧缓存）时，从 cached.records 现场重算。
+ *
+ * @returns {Promise<{dailyAvg: number, hourCurve: object}|null>} 日均+小时曲线，无数据/失败返回 null
  */
 async function get30DaysDailyAvg() {
   try {
     // 先查 30days 面板缓存（当天有效，Qoder 视图）
     const cached = await getCache('qoder', '30days');
     if (cached && cached.aggregated && cached.aggregated.summary) {
-      const avg = cached.aggregated.summary.dailyAvgCredits;
       if (cached.aggregated.summary.dayCount > 0) {
-        return avg;
+        // 旧缓存无 hourCurve 时从 records 现场重算（缓存结构增量兼容）
+        const hourCurve = cached.hourCurve
+          || (Array.isArray(cached.records)
+            ? window.QoderAggregator.aggregateHourly(cached.records)
+            : null);
+        return { dailyAvg: cached.aggregated.summary.dailyAvgCredits, hourCurve };
       }
       return null; // 缓存存在但无记录
     }
@@ -304,12 +393,13 @@ async function get30DaysDailyAvg() {
     const { startTime, endTime } = window.QoderAPI.getTimeRange('30days');
     const { records } = await window.QoderAPI.fetchAllRecords(startTime, endTime);
     const aggregated = window.QoderAggregator.aggregate(records);
+    const hourCurve = window.QoderAggregator.aggregateHourly(records);
 
-    // 回写缓存，供 30days 面板复用
-    await setCache('qoder', '30days', { records, isComplete: true, aggregated });
+    // 回写缓存，供 30days 面板复用（增量写入 hourCurve 字段）
+    await setCache('qoder', '30days', { records, isComplete: true, aggregated, hourCurve });
 
     if (aggregated.summary.dayCount > 0) {
-      return aggregated.summary.dailyAvgCredits;
+      return { dailyAvg: aggregated.summary.dailyAvgCredits, hourCurve };
     }
     return null;
   } catch (err) {
@@ -319,17 +409,22 @@ async function get30DaysDailyAvg() {
 }
 
 /**
- * 获取 TokenHub 近 30 天日均积分（用于配额规划）
+ * 获取 TokenHub 近 30 天日均积分与日内消耗曲线（用于配额规划与今日剩余预估）
  *
  * 数据来源优先级：
  *   1. 调用方传入的 usageResultPromise（主流程已拉取的全量明细，复用去重）
  *   2. 30days 面板缓存（当天有效）
  *   3. 经 background 单独拉取全量明细
- * 拉取失败或无数据时返回 null（规划降级为"无法预估"）。
+ * 拉取失败或无数据时返回 null（规划与预估降级）。
+ *
+ * 返回结构（增量扩展，旧调用方只取 dailyAvg 字段不受影响）：
+ *   { dailyAvg: number, hourCurve: {curve: number[24], sampleDays: number} }
+ *   hourCurve 由近 30 天 items 按本地小时聚合（tokenhubAggregateHourly）；
+ *   缓存命中但无 hourCurve 字段（旧缓存）时，从 cached.items 现场重算。
  *
  * @param {Promise<object>} [usageResultPromise] - 主流程的 usage 结果 Promise
  *   （{items, dayTotals, isComplete}，resolve 后复用，避免重复请求）
- * @returns {Promise<number|null>} 日均积分，无数据/失败返回 null
+ * @returns {Promise<{dailyAvg: number, hourCurve: object}|null>} 日均+小时曲线，无数据/失败返回 null
  */
 async function getTokenHub30DaysDailyAvg(usageResultPromise) {
   try {
@@ -338,17 +433,19 @@ async function getTokenHub30DaysDailyAvg(usageResultPromise) {
       const result = await usageResultPromise;
       const filtered = window.TokenHubAggregator.tokenhubFilterByRange(result.items, '30days');
       const aggregated = window.TokenHubAggregator.tokenhubAggregate(filtered);
+      const hourCurve = window.TokenHubAggregator.tokenhubAggregateHourly(filtered);
 
-      // 回写 30days 缓存，供 30days 面板复用（保持缓存回写逻辑）
+      // 回写 30days 缓存，供 30days 面板复用（保持缓存回写逻辑，增量写入 hourCurve）
       await setCache('tokenhub', '30days', {
         items: result.items,
         dayTotals: result.dayTotals,
         isComplete: result.isComplete,
-        aggregated
+        aggregated,
+        hourCurve
       });
 
       if (aggregated.summary.dayCount > 0) {
-        return aggregated.summary.dailyAvgCredits;
+        return { dailyAvg: aggregated.summary.dailyAvgCredits, hourCurve };
       }
       return null;
     }
@@ -357,7 +454,14 @@ async function getTokenHub30DaysDailyAvg(usageResultPromise) {
     const cached = await getCache('tokenhub', '30days');
     if (cached && cached.aggregated && cached.aggregated.summary) {
       if (cached.aggregated.summary.dayCount > 0) {
-        return cached.aggregated.summary.dailyAvgCredits;
+        // 旧缓存无 hourCurve 时从 items 现场重算（缓存结构增量兼容）
+        const hourCurve = cached.hourCurve
+          || (Array.isArray(cached.items)
+            ? window.TokenHubAggregator.tokenhubAggregateHourly(
+                window.TokenHubAggregator.tokenhubFilterByRange(cached.items, '30days')
+              )
+            : null);
+        return { dailyAvg: cached.aggregated.summary.dailyAvgCredits, hourCurve };
       }
       return null; // 缓存存在但无记录
     }
@@ -366,17 +470,19 @@ async function getTokenHub30DaysDailyAvg(usageResultPromise) {
     const result = await requestTokenHub('tokenhub-usage');
     const filtered = window.TokenHubAggregator.tokenhubFilterByRange(result.items, '30days');
     const aggregated = window.TokenHubAggregator.tokenhubAggregate(filtered);
+    const hourCurve = window.TokenHubAggregator.tokenhubAggregateHourly(filtered);
 
     // 回写缓存，供 30days 面板复用
     await setCache('tokenhub', '30days', {
       items: result.items,
       dayTotals: result.dayTotals,
       isComplete: result.isComplete,
-      aggregated
+      aggregated,
+      hourCurve
     });
 
     if (aggregated.summary.dayCount > 0) {
-      return aggregated.summary.dailyAvgCredits;
+      return { dailyAvg: aggregated.summary.dailyAvgCredits, hourCurve };
     }
     return null;
   } catch (err) {
@@ -406,15 +512,33 @@ async function loadTokenHubQuota(usageResultPromise) {
     const avgPromise = getTokenHub30DaysDailyAvg(usageResultPromise);
 
     const quotaData = await quotaPromise;
-    const dailyAvg = await avgPromise;
+    const avgResult = await avgPromise;
 
     // 计算规划并渲染（dayTotals 周期汇总由 loadTokenHubData 单独渲染，
     // 此处先渲染配额部分，dayTotals 子行在明细数据到达后填充）
+    const dailyAvg = avgResult ? avgResult.dailyAvg : null;
     const plan = window.TokenHubQuota.buildTokenHubPlan(quotaData, dailyAvg);
-    window.TokenHubRenderer.renderTokenHubQuotaCard(quotaData, plan);
 
-    // 缓存剩余日均并回放今日数字（补警示色，处理 plan 晚于今日数据到达的时序）
-    cacheDailyAvailableForView('tokenhub', plan ? plan.dailyAvailable : null);
+    // 今日剩余预估（增量功能：dailyAvg/hourCurve 缺失时 estimate 为 null，UI 降级显示「—」）
+    const productivity = (quotaData && quotaData.productivity) || {};
+    const estimate = window.TokenHubQuota.buildTokenHubTodayEstimate({
+      remaining: Number(productivity.remaining) || 0,
+      daysLeft: window.TokenHubQuota.thGetDaysLeft(quotaData && quotaData.cycle),
+      todayUsed: todayDailyCache.tokenhub.today, // 今日数据可能未到（null → 视为 0，到达后回放更新）
+      dailyAvg30: dailyAvg,
+      hourCurve: avgResult ? avgResult.hourCurve : null
+    });
+    window.TokenHubRenderer.renderTokenHubQuotaCard(quotaData, plan, estimate);
+
+    // 缓存今日预估并回放今日数字（补警示色，处理 plan 晚于今日数据到达的时序）
+    cacheDailyAvailableForView('tokenhub', estimate ? estimate.todayRemaining : null, estimate ? estimate.todayBudget : null);
+
+    // 模型列表已迁移到独立「模型」tab：此处仅缓存 modes 数据，
+    // 供 loadModelView 复用（避免模型视图重复请求 quota-summary）
+    if (productivity.modes && Array.isArray(productivity.modes) && productivity.modes.length > 0) {
+      modelViewState.loaded = true;
+      window.TokenHubRenderer.renderTokenHubModelList(productivity.modes);
+    }
 
     // 返回 modeMap 供明细聚合解析模型名
     return window.TokenHubQuota.buildModeNameMap(quotaData);
@@ -430,24 +554,31 @@ async function loadTokenHubQuota(usageResultPromise) {
 }
 
 /**
- * 今日/日均数字对的时序协调缓存
+ * 今日/预估数字对的时序协调缓存
  *
- * 背景：今日已用数据（loadXxxData）与配额规划 plan.dailyAvailable
- * （loadXxxQuota）并行加载、到达顺序不定。警示色需要两边都就绪才能计算。
+ * 背景：今日已用数据（loadXxxData）与今日剩余预估（loadXxxQuota）
+ * 并行加载、到达顺序不定。警示色需要两边都就绪才能计算。
  *
  * 方案：popup.js 缓存两侧最新值（按视图隔离），任一侧到达时都尝试回放更新：
- *   - 今日数据到达 → updateXxxTodayValue(today, cachedDaily)
- *   - plan 到达 → 缓存 dailyAvailable 后，若今日值已就绪则重新调用 updateXxxTodayValue
+ *   - 今日数据到达 → updateXxxTodayValue(today, cachedEstimate)
+ *   - 预估到达 → 缓存 todayRemaining/todayBudget 后，若今日值已就绪则重新调用 updateXxxTodayValue
+ *
+ * 字段语义（今日剩余预估功能上线后的变更）：
+ *   today   - 今日已用积分（不变）
+ *   daily   - 今日预计还能用（todayRemaining，原为「剩余日均可用」）
+ *   budget  - 今日总预算（estimate.todayBudget，警示色比较基准）
  */
 const todayDailyCache = {
-  qoder: { today: null, daily: null, todayReady: false },
-  tokenhub: { today: null, daily: null, todayReady: false }
+  qoder: { today: null, daily: null, budget: null, todayReady: false },
+  tokenhub: { today: null, daily: null, budget: null, todayReady: false }
 };
 
 /**
  * 更新今日数字（带时序协调）
  *
- * 今日数据到达时调用：缓存今日值并渲染（传入缓存的 dailyAvailable）。
+ * 今日数据到达时调用：缓存今日值并渲染（传入缓存的今日预估）。
+ * 今日数据晚于预估到达时，今日已用变化不重算预估（预估按打开 popup 时刻的
+ * 剩余量计算，属快照语义；重算收益低且需要重新拉配额，保持简单）。
  *
  * @param {string} view - 'qoder' | 'tokenhub'
  * @param {number|null} todayCredits - 今日已用积分
@@ -458,30 +589,34 @@ function updateTodayValueForView(view, todayCredits) {
   cache.today = todayCredits;
   cache.todayReady = true;
   if (view === 'tokenhub') {
-    window.TokenHubRenderer.updateTokenHubTodayValue(todayCredits, cache.daily);
+    window.TokenHubRenderer.updateTokenHubTodayValue(todayCredits, cache.daily, cache.budget);
   } else {
-    window.QoderRenderer.updateQuotaTodayValue(todayCredits, cache.daily);
+    window.QoderRenderer.updateQuotaTodayValue(todayCredits, cache.daily, cache.budget);
   }
 }
 
 /**
- * 配额规划到达时缓存 dailyAvailable 并回放今日数字
+ * 今日预估到达时缓存 todayRemaining/todayBudget 并回放今日数字
  *
  * @param {string} view - 'qoder' | 'tokenhub'
- * @param {number|null} dailyAvailable - 剩余日均可用积分原始值
+ * @param {number|null} todayRemaining - 今日预计还能用积分原始值
+ * @param {number|null} [todayBudget] - 今日总预算原始值（警示色比较基准）
  */
-function cacheDailyAvailableForView(view, dailyAvailable) {
+function cacheDailyAvailableForView(view, todayRemaining, todayBudget) {
   const cache = todayDailyCache[view];
   if (!cache) return;
-  cache.daily = (dailyAvailable === null || dailyAvailable === undefined || isNaN(Number(dailyAvailable)))
+  cache.daily = (todayRemaining === null || todayRemaining === undefined || isNaN(Number(todayRemaining)))
     ? null
-    : Number(dailyAvailable);
+    : Number(todayRemaining);
+  cache.budget = (todayBudget === null || todayBudget === undefined || isNaN(Number(todayBudget)))
+    ? null
+    : Number(todayBudget);
   // 今日值已就绪则回放（补上警示色）
   if (cache.todayReady) {
     if (view === 'tokenhub') {
-      window.TokenHubRenderer.updateTokenHubTodayValue(cache.today, cache.daily);
+      window.TokenHubRenderer.updateTokenHubTodayValue(cache.today, cache.daily, cache.budget);
     } else {
-      window.QoderRenderer.updateQuotaTodayValue(cache.today, cache.daily);
+      window.QoderRenderer.updateQuotaTodayValue(cache.today, cache.daily, cache.budget);
     }
   }
 }
@@ -543,14 +678,24 @@ async function loadQoderQuota() {
     const avgPromise = get30DaysDailyAvg();
 
     const quotaSummary = await quotaPromise;
-    const dailyAvg = await avgPromise;
+    const avgResult = await avgPromise;
 
     // 计算规划并渲染
+    const dailyAvg = avgResult ? avgResult.dailyAvg : null;
     const plan = window.QoderQuota.buildPlan(quotaSummary, dailyAvg);
-    window.QoderRenderer.renderQuotaCard(quotaSummary, plan);
 
-    // 缓存剩余日均并回放今日数字（补警示色，处理 plan 晚于今日数据到达的时序）
-    cacheDailyAvailableForView('qoder', plan ? plan.dailyAvailable : null);
+    // 今日剩余预估（增量功能：dailyAvg/hourCurve 缺失时 estimate 为 null，UI 降级显示「—」）
+    const estimate = window.QoderQuota.buildTodayEstimate({
+      remaining: Number(quotaSummary && quotaSummary.remaining_value) || 0,
+      daysLeft: window.QoderQuota.getDaysLeft(),
+      todayUsed: todayDailyCache.qoder.today, // 今日数据可能未到（null → 视为 0，到达后回放更新）
+      dailyAvg30: dailyAvg,
+      hourCurve: avgResult ? avgResult.hourCurve : null
+    });
+    window.QoderRenderer.renderQuotaCard(quotaSummary, plan, estimate);
+
+    // 缓存今日预估并回放今日数字（补警示色，处理 plan 晚于今日数据到达的时序）
+    cacheDailyAvailableForView('qoder', estimate ? estimate.todayRemaining : null, estimate ? estimate.todayBudget : null);
   } catch (err) {
     // 登录过期：显示提示 + "去登录"按钮
     if (isAuthError(err)) {
@@ -714,6 +859,9 @@ async function loadTokenHubData(range) {
   currentRange = range;
   setActiveButton(range);
 
+  // dayTotals 周期统计行显隐：「今天」整行隐藏（周期统计对单日无意义），其他恢复
+  window.TokenHubRenderer.setTokenHubDayTotalsVisible(range);
+
   // 显示 loading（同时重置汇总行与表格，避免残留上一面板数据）
   window.QoderRenderer.showLoading('加载中…');
   setButtonsDisabled(true);
@@ -864,6 +1012,19 @@ function initPopup() {
   const loginBtn = document.getElementById('loginBtn');
   if (loginBtn) {
     loginBtn.addEventListener('click', openLoginPage);
+  }
+
+  // 绑定模型视图的"去登录"按钮（模型 tab 下登录过期时显示，跳转 TokenHub 登录页）
+  const modelLoginBtn = document.getElementById('modelLoginBtn');
+  if (modelLoginBtn) {
+    modelLoginBtn.addEventListener('click', () => {
+      // 模型视图数据来自 TokenHub quota-summary，登录过期固定跳 TokenHub
+      if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
+        chrome.tabs.create({ url: window.TokenHubAPI.TOKENHUB_LOGIN_URL, active: true });
+      } else {
+        window.open(window.TokenHubAPI.TOKENHUB_LOGIN_URL, '_blank');
+      }
+    });
   }
 
   // 默认加载"今天"数据（默认 TokenHub 视图，body 初始类 view--tokenhub

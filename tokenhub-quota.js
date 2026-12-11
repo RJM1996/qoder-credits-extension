@@ -205,12 +205,108 @@ function resolveModeName(modeCode, appName, modeMap) {
   return (appName && String(appName).trim()) || 'Unknown';
 }
 
+/**
+ * 构建今日剩余预估（TokenHub 版，结构对齐 QoderQuota.buildTodayEstimate）
+ *
+ * 公式与降级链与 Qoder 版一致，差异：
+ *   - 数值精度保留 1 位小数（TokenHub 积分是小数，对齐 buildTokenHubPlan）
+ *
+ * @param {object} params - 输入参数：
+ *   {
+ *     remaining,    // 周期剩余积分（productivity.remaining）
+ *     daysLeft,     // 距重置日天数（thGetDaysLeft 结果）
+ *     todayUsed,    // 今日已用积分（number|null）
+ *     dailyAvg30,   // 近 30 天日均积分（number|null，null 时返回 null）
+ *     hourCurve     // {curve: number[24], sampleDays: number}|null
+ *   }
+ * @returns {object|null} 预估结果（结构同 buildTodayEstimate，数值保留 1 位小数）
+ */
+function buildTokenHubTodayEstimate(params) {
+  const remaining = Number(params && params.remaining) || 0;
+  const daysLeft = Math.max(1, Number(params && params.daysLeft) || 1);
+  const todayUsedRaw = params && params.todayUsed;
+  const todayUsed = (todayUsedRaw === null || todayUsedRaw === undefined) ? 0 : (Number(todayUsedRaw) || 0);
+  const dailyAvg30 = params && params.dailyAvg30;
+  const hourCurve = params && params.hourCurve;
+
+  // 降级：无近 30 天日均数据，无法预估
+  if (dailyAvg30 === null || dailyAvg30 === undefined || isNaN(Number(dailyAvg30))) {
+    return null;
+  }
+  const dailyAvg = Number(dailyAvg30);
+
+  // 基础日额度（线性均分）
+  const baseDaily = remaining / daysLeft;
+
+  // 未来时段系数：hourCurve 样本不足时降级为 0.5
+  let futureRatio = 0.5;
+  let confidence = 'low';
+  const curve = (hourCurve && Array.isArray(hourCurve.curve) && hourCurve.curve.length === 24) ? hourCurve.curve : null;
+  const sampleDays = (hourCurve && Number(hourCurve.sampleDays)) || 0;
+
+  if (curve && sampleDays >= 7) {
+    const now = new Date();
+    const t = now.getHours() + now.getMinutes() / 60;
+    const floorT = Math.floor(t);
+    let pastRatio = 0;
+    for (let h = 0; h <= floorT && h < 24; h++) {
+      pastRatio += curve[h];
+    }
+    const frac = t - floorT;
+    if (floorT < 24 && frac > 0) {
+      pastRatio += curve[floorT] * frac;
+    }
+    futureRatio = Math.max(0, Math.min(1, 1 - pastRatio));
+    confidence = sampleDays >= 14 ? 'high' : 'mid';
+  }
+
+  // 安全系数：周期紧张度
+  let safetyFactor = 1;
+  const projected = dailyAvg * daysLeft;
+  if (projected > 0) {
+    safetyFactor = Math.max(0, Math.min(1, remaining / projected));
+  }
+
+  // 节奏日额度
+  const adjustedRhythm = dailyAvg * futureRatio * (0.5 + 0.5 * safetyFactor);
+
+  // 今日总预算 = max(基础日额度, 节奏日额度)，不超过周期剩余
+  const todayBudget = Math.min(remaining, Math.max(baseDaily, adjustedRhythm));
+
+  // 今日预计还能用（保留 1 位小数）
+  const round1 = v => Math.round(v * 10) / 10;
+  const todayRemaining = Math.max(0, round1(todayBudget - todayUsed));
+
+  // 分级（配色用，与 buildTokenHubPlan 一致）
+  const budgetForLevel = todayBudget;
+  let level = 'low';
+  if (budgetForLevel >= 700) {
+    level = 'high';
+  } else if (budgetForLevel >= 300) {
+    level = 'mid';
+  }
+
+  const confidenceLabel = confidence === 'high' ? '高' : (confidence === 'mid' ? '中' : '低');
+  const message = `今日预计还能用 ${todayRemaining} 积分（剩余时段节奏 ${Math.round(futureRatio * 100)}%，置信度${confidenceLabel}${confidence === 'low' ? '，仅供参考' : ''}）`;
+
+  return {
+    todayRemaining,
+    todayBudget: round1(todayBudget),
+    todayUsed,
+    futureRatio,
+    confidence,
+    level,
+    message
+  };
+}
+
 // 暴露到全局（popup 环境下非 ES module）
 window.TokenHubQuota = {
   TH_DEFAULT_RESET_DAY,
   thGetNextResetTime,
   thGetDaysLeft,
   buildTokenHubPlan,
+  buildTokenHubTodayEstimate,
   buildModeNameMap,
   resolveModeName
 };

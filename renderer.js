@@ -343,16 +343,20 @@ function renderTable(aggregatedData, isComplete, range) {
 }
 
 /**
- * 渲染配额卡片（当前周期使用量与余量 + 每日可用规划）
+ * 渲染配额卡片（当前周期使用量与余量 + 每日可用规划 + 今日剩余预估）
  *
  * 渲染内容：
  *   1. 已用 X / 总量 Y、剩余 Z、使用百分比 + 进度条
  *   2. 每日可用规划文案（来自 quota.js buildPlan 的 message）
+ *   3. 今日剩余预估（来自 quota.js buildTodayEstimate，可选参数）：
+ *      - 右上角第二数字换为「今日预计还能用」（estimate 缺失时回退 plan.dailyAvailable）
+ *      - quotaPlan 文案后追加预估依据行
  *
  * @param {object} quotaSummary - 配额摘要（remaining_value / used_value / limit_value / usage_percentage / unit）
  * @param {object} plan - 每日可用规划（来自 quota.js buildPlan）
+ * @param {object|null} [estimate] - 今日剩余预估（来自 quota.js buildTodayEstimate，null/undefined 时行为与旧版一致）
  */
-function renderQuotaCard(quotaSummary, plan) {
+function renderQuotaCard(quotaSummary, plan, estimate) {
   if (!dom || !dom.quotaCard) return;
 
   const used = Number(quotaSummary.used_value) || 0;
@@ -374,6 +378,7 @@ function renderQuotaCard(quotaSummary, plan) {
   dom.quotaProgressBar.classList.toggle('quota-progress__bar--warn', percentage >= 80);
 
   // 每日可用规划文案（"剩余日均可用 X 积分"加粗高亮，按级别配色）
+  // + 今日剩余预估依据行（estimate 存在时追加）
   if (dom.quotaPlan) {
     if (plan && plan.message) {
       // 每日可用量分级 class：<300 红 / 300-700 橙 / >700 绿
@@ -385,20 +390,41 @@ function renderQuotaCard(quotaSummary, plan) {
         /剩余日均可用 (\d+) 积分/,
         `剩余日均可用 <strong class="${levelClass}">$1</strong> 积分`
       );
-      dom.quotaPlan.innerHTML = highlighted === plan.message
-        ? plan.message
-        : highlighted;
+      let planHtml = highlighted === plan.message ? plan.message : highlighted;
+
+      // 追加今日剩余预估行（置信度低时标注仅供参考）
+      if (estimate && estimate.message) {
+        const estLevelClass = estimate.level === 'high'
+          ? 'quota-plan__value--high'
+          : (estimate.level === 'mid' ? 'quota-plan__value--mid' : 'quota-plan__value--low');
+        const estHighlighted = estimate.message.replace(
+          /今日预计还能用 ([\d.]+) 积分/,
+          `今日预计还能用 <strong class="${estLevelClass}">$1</strong> 积分`
+        );
+        planHtml += `<br>${estHighlighted === estimate.message ? estimate.message : estHighlighted}`;
+      }
+
+      dom.quotaPlan.innerHTML = planHtml;
+    } else if (estimate && estimate.message) {
+      // 无规划文案但有预估（理论上 plan 总是存在，防御性兜底）
+      dom.quotaPlan.textContent = estimate.message;
     } else {
       dom.quotaPlan.textContent = '';
     }
   }
 
-  // 右上角大号显示「今日已用 / 剩余日均可用」（今日已用中性黑，剩余日均按级别配色；
-  // 分级用原始数值判断，展示取整 + 千分位）
-  if (dom.quotaDaily && dom.quotaDailyValue && plan) {
-    dom.quotaDailyValue.textContent = Math.round(Number(plan.dailyAvailable) || 0).toLocaleString('en-US');
-    dom.quotaDaily.classList.remove('quota-card__daily--low', 'quota-card__daily--mid', 'quota-card__daily--high');
-    dom.quotaDaily.classList.add(`quota-card__daily--${plan.dailyAvailableLevel || 'low'}`);
+  // 右上角大号显示「今日已用 / 今日预计还能用」（今日已用中性黑，预估按级别配色；
+  // estimate 缺失时回退旧版「剩余日均可用」，向后兼容）
+  if (dom.quotaDaily && dom.quotaDailyValue) {
+    if (estimate) {
+      dom.quotaDailyValue.textContent = Math.round(Number(estimate.todayRemaining) || 0).toLocaleString('en-US');
+      dom.quotaDaily.classList.remove('quota-card__daily--low', 'quota-card__daily--mid', 'quota-card__daily--high');
+      dom.quotaDaily.classList.add(`quota-card__daily--${estimate.level || 'low'}`);
+    } else if (plan) {
+      dom.quotaDailyValue.textContent = Math.round(Number(plan.dailyAvailable) || 0).toLocaleString('en-US');
+      dom.quotaDaily.classList.remove('quota-card__daily--low', 'quota-card__daily--mid', 'quota-card__daily--high');
+      dom.quotaDaily.classList.add(`quota-card__daily--${plan.dailyAvailableLevel || 'low'}`);
+    }
   }
 
   // 显示卡片
@@ -412,50 +438,52 @@ function renderQuotaCard(quotaSummary, plan) {
  * 由 popup.js 在今日数据到达后调用更新。
  * 数值四舍五入取整展示（如 155.95 → 156），不显示小数。
  *
- * 警示配色（用原始数值比较，不用取整后的）：
- *   - 今日已用 > 剩余日均 → 砖红警示（quota-card__daily-today--red）
- *   - 今日已用 > 剩余日均 × 70%（且 ≤ 剩余日均）→ 赭石警示（quota-card__daily-today--orange）
- *   - 其他情况（含 dailyAvailable 为 null/undefined 的规划降级）→ 中性黑
+ * 警示配色（用原始数值比较，不用取整后的；今日剩余预估功能上线后
+ * 比较基准从「剩余日均」换为「今日总预算 todayBudget」）：
+ *   - 今日已用 > 今日总预算 → 砖红警示（quota-card__daily-today--red）
+ *   - 今日已用 > 今日总预算 × 70%（且 ≤ 预算）→ 赭石警示（quota-card__daily-today--orange）
+ *   - 其他情况（含 budget 为 null/undefined 的预估降级）→ 中性黑
  *
  * @param {number|null} todayCredits - 今日已用积分（null/undefined 显示 "—"）
- * @param {number|null} [dailyAvailable] - 剩余日均可用积分原始值（null 时不加警示色）
+ * @param {number|null} [todayRemaining] - 今日预计还能用原始值（null 时不影响警示色）
+ * @param {number|null} [todayBudget] - 今日总预算原始值（警示色比较基准，null 时不加警示色）
  */
-function updateQuotaTodayValue(todayCredits, dailyAvailable) {
+function updateQuotaTodayValue(todayCredits, todayRemaining, todayBudget) {
   if (!dom || !dom.quotaTodayValue) return;
   dom.quotaTodayValue.textContent = (todayCredits === null || todayCredits === undefined)
     ? '—'
     : Math.round(Number(todayCredits) || 0).toLocaleString('en-US');
 
-  // 警示色：今日已用 vs 剩余日均（原始数值比较）
-  applyTodayWarnClass(dom.quotaTodayValue, todayCredits, dailyAvailable);
+  // 警示色：今日已用 vs 今日总预算（原始数值比较）
+  applyTodayWarnClass(dom.quotaTodayValue, todayCredits, todayBudget);
 }
 
 /**
  * 给今日数字元素应用/移除警示类（Qoder / TokenHub 两视图共用逻辑）
  *
- * 规则：
- *   today > dailyAvailable            → quota-card__daily-today--red（砖红）
- *   today > dailyAvailable × 0.7 且 ≤ → quota-card__daily-today--orange（赭石）
+ * 规则（比较基准为今日总预算 budget）：
+ *   today > budget              → quota-card__daily-today--red（砖红）
+ *   today > budget × 0.7 且 ≤   → quota-card__daily-today--orange（赭石）
  *   其他（含任一值为 null/undefined）→ 移除全部警示类（中性黑）
  *
  * @param {HTMLElement} el - 今日数字元素
  * @param {number|null} today - 今日已用原始值
- * @param {number|null} dailyAvailable - 剩余日均原始值
+ * @param {number|null} budget - 今日总预算原始值
  */
-function applyTodayWarnClass(el, today, dailyAvailable) {
+function applyTodayWarnClass(el, today, budget) {
   if (!el) return;
   el.classList.remove('quota-card__daily-today--red', 'quota-card__daily-today--orange');
 
   if (today === null || today === undefined) return;
-  if (dailyAvailable === null || dailyAvailable === undefined) return;
+  if (budget === null || budget === undefined) return;
 
   const t = Number(today) || 0;
-  const d = Number(dailyAvailable);
-  if (isNaN(d)) return;
+  const b = Number(budget);
+  if (isNaN(b)) return;
 
-  if (t > d) {
+  if (t > b) {
     el.classList.add('quota-card__daily-today--red');
-  } else if (t > d * 0.7) {
+  } else if (t > b * 0.7) {
     el.classList.add('quota-card__daily-today--orange');
   }
   // 其他情况保持中性黑（警示类已移除）
