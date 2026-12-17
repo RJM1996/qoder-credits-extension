@@ -73,6 +73,44 @@ function tokenhubMapHttpError(status) {
 }
 
 /**
+ * 检测响应是否为 SSO 登录重定向（登录态失效的根因识别）
+ *
+ * 场景：TokenHub cookie 过期时，服务端把 API 请求 302 重定向到
+ * login.alibaba-inc.com SSO 登录页。该域不在 host_permissions 中，
+ * worker fetch follow 重定向会被 CORS 拦截（抛 TypeError，被误判为
+ * 「网络连接失败」）；且 SSO 页响应无 CORS 头，Chrome 会把该错误记录
+ * 到 Service Worker 错误面板（扩展页显示「错误」红点）。
+ *
+ * 修复：fetch 加 redirect: 'manual'（不 follow 重定向，请求不触达 SSO 域，
+ * CORS 错误与 SW 错误红点随之消失），重定向响应 type 为 'opaqueredirect'。
+ *
+ * @param {Response} resp - fetch 响应
+ * @param {string} contentType - 响应 Content-Type 头
+ * @returns {boolean} true 表示被重定向到登录页（登录态失效）
+ */
+function tokenhubIsLoginRedirect(resp, contentType) {
+  // manual 模式下 302 重定向 → opaqueredirect（status 0）
+  if (resp.type === 'opaqueredirect') return true;
+  // 兜底：follow 模式下已发生重定向（resp.redirected）
+  if (resp.redirected) return true;
+  // 兜底：响应是 HTML（SSO 登录页直出，正常接口应返回 JSON）
+  if (contentType && contentType.indexOf('text/html') !== -1) return true;
+  return false;
+}
+
+/**
+ * 构造「登录已过期」错误（带 status 401，供 isAuthError 识别显示登录按钮）
+ *
+ * @returns {Error} 带 status=401 与 loginExpired 标记的错误
+ */
+function tokenhubLoginExpiredError() {
+  const err = new Error('TokenHub 登录已过期，请点击「登录」重新登录后重试');
+  err.status = 401;
+  err.loginExpired = true;
+  return err;
+}
+
+/**
  * 发起单页请求
  *
  * @param {string|null} cursor - 游标（首页传 null）
@@ -99,6 +137,10 @@ async function tokenhubFetchPage(cursor, signal) {
     resp = await fetch(TOKENHUB_API_URL, {
       method: 'POST',
       credentials: 'include', // 携带 token-hub.alibaba-inc.com 登录态 cookie
+      // 不 follow 重定向：登录态失效时服务端 302 到 SSO 登录页（未授权域），
+      // follow 会触发 CORS 拦截（TypeError → 误判「网络连接失败」）并污染
+      // SW 错误面板；manual 模式返回 opaqueredirect，由下方统一识别为登录过期
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -116,6 +158,12 @@ async function tokenhubFetchPage(cursor, signal) {
       throw new Error('网络连接失败，请检查网络后重试');
     }
     throw err;
+  }
+
+  // SSO 登录重定向识别（登录态失效根因，替代误导性的网络错误文案）
+  const contentType = resp.headers ? resp.headers.get('Content-Type') : '';
+  if (tokenhubIsLoginRedirect(resp, contentType)) {
+    throw tokenhubLoginExpiredError();
   }
 
   if (!resp.ok) {
@@ -275,6 +323,9 @@ async function fetchTokenHubQuota(externalSignal) {
       resp = await fetch(TOKENHUB_QUOTA_API_URL, {
         method: 'POST',
         credentials: 'include', // 携带 token-hub.alibaba-inc.com 登录态 cookie
+        // 不 follow 重定向：登录态失效时 302 到 SSO 登录页（未授权域），
+        // follow 会触发 CORS 拦截并污染 SW 错误面板；manual 模式统一识别为登录过期
+        redirect: 'manual',
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
@@ -292,6 +343,12 @@ async function fetchTokenHubQuota(externalSignal) {
         throw new Error('网络连接失败，请检查网络后重试');
       }
       throw err;
+    }
+
+    // SSO 登录重定向识别（登录态失效根因，替代误导性的网络错误文案）
+    const contentType = resp.headers ? resp.headers.get('Content-Type') : '';
+    if (tokenhubIsLoginRedirect(resp, contentType)) {
+      throw tokenhubLoginExpiredError();
     }
 
     if (!resp.ok) {
@@ -335,6 +392,8 @@ const TOKENHUB_GLOBAL = (typeof window !== 'undefined') ? window : self;
 TOKENHUB_GLOBAL.TokenHubAPI = {
   fetchTokenHubUsage,
   fetchTokenHubQuota,
+  tokenhubIsLoginRedirect,
+  tokenhubLoginExpiredError,
   TOKENHUB_LOGIN_URL,
   TOKENHUB_MAX_PAGES,
   TOKENHUB_REQUEST_TIMEOUT_MS

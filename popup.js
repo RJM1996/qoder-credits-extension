@@ -85,10 +85,14 @@ function callTokenHubBackground(type) {
       if (response.ok) {
         resolve(response.data);
       } else {
-        // 还原错误（含 status 标记，供 isAuthError 判断显示"去登录"按钮）
+        // 还原错误（含 status 标记，供 isAuthError 判断显示"去登录"按钮；
+        // loginExpired 为 SSO 重定向识别的登录过期标记）
         const err = new Error((response.error && response.error.message) || '未知错误');
         if (response.error && response.error.status !== undefined) {
           err.status = response.error.status;
+        }
+        if (response.error && response.error.loginExpired) {
+          err.loginExpired = true;
         }
         reject(err);
       }

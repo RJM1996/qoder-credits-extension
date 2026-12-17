@@ -37,12 +37,16 @@ importScripts('tokenhub-api.js');
  * 将 Error 转为可序列化的普通对象
  *
  * @param {Error} err - 错误对象
- * @returns {{message: string, status?: number}} 可序列化错误
+ * @returns {{message: string, status?: number, loginExpired?: boolean}} 可序列化错误
  */
 function serializeError(err) {
   const out = { message: (err && err.message) || '未知错误' };
   if (err && err.status !== undefined && err.status !== null) {
     out.status = err.status;
+  }
+  // 登录过期标记透传（SSO 重定向识别，供 popup 侧判断）
+  if (err && err.loginExpired) {
+    out.loginExpired = true;
   }
   return out;
 }
