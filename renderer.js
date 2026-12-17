@@ -110,16 +110,20 @@ function showLoading(text, loadedCount) {
  * @param {string} message - 错误消息
  * @param {boolean} [isAuthError] - 是否为登录过期（401/403），true 时显示"去登录"按钮
  */
-function showError(message, isAuthError) {
+function showError(message, isAuthError, showLoginAlways) {
   if (!dom) return;
   hideAllStates();
   dom.errorState.style.display = 'flex';
   dom.errorText.textContent = message || '未知错误';
-  // 登录过期时显示"去登录"按钮
-  if (isAuthError && dom.loginBtn) {
-    dom.loginBtn.style.display = 'inline-block';
-  } else if (dom.loginBtn) {
-    dom.loginBtn.style.display = 'none';
+  // 登录按钮显示规则：
+  //   - TokenHub 视图（showLoginAlways=true）：请求失败不区分类型均显示
+  //     （失败可能是登录态问题，credits 页有登录入口，统一给跳转出口）
+  //   - Qoder 视图（默认）：仅登录过期（isAuthError）时显示
+  if (dom.loginBtn) {
+    const show = showLoginAlways || isAuthError;
+    // inline-flex 与 CSS .btn-login 的 display 一致（inline-block 会覆盖
+    // inline-flex，导致按钮内 SVG 图标与文字垂直换行堆叠）
+    dom.loginBtn.style.display = show ? 'inline-flex' : 'none';
   }
 }
 

@@ -29,14 +29,15 @@
 - 🔮 **今日剩余预估**：与 Qoder 视图同款算法（数值保留 1 位小数），右上角大号显示「今日已用 / 预计还能用」积分对，文案行附剩余时段节奏与置信度
 - 🗂️ **周期用量汇总**：dayTotals 汇总（周期总积分 / 总调用 / 活跃天数 / 单日峰值）展示在配额卡片下方；时间筛选为「今天」时整行隐藏（周期统计对单日无意义）
 - 🤖 **可用模型视图**（第三个 tab）：展示额度接口 `productivity.modes` 返回的可用模型，按名称关键词自动分组（档位 / DeepSeek / Qwen / GLM / Kimi / MiniMax / 其他，未命中归「其他」），分组双列网格布局；每组默认收起显示前 5 个，点击「展开全部 N 个」展开（滚动容器限高）；图标加载失败自动换首字母占位块；配额数据未加载时自动触发请求，登录过期可一键跳转 TokenHub 登录页
-- 🔐 **登录过期跳转**：登录态失效（401/403 或 errorCode 非 0）时一键跳转 token-hub.alibaba-inc.com/bridge/usage/analytics 重新登录
+- 🔐 **失败登录跳转**：接口请求失败（不区分登录过期 401/403 还是网络错误）时显示「登录」按钮，一键跳转 token-hub.alibaba-inc.com/bridge/usage/credits 重新登录
 
 ## UI 配色
 
 **极简黑白 + 品牌色点缀（方案 B）**：
 
 - 深炭黑标题栏（`#232323`）+ 纯白底，无大面积色块
-- 品牌色仅点缀关键元素：Qoder 绿 `#3a8a3d`（剩余量 / 进度条 / 选中按钮 / spinner）、TokenHub 蓝 `#2563a8`（TokenHub 视图标题 / 剩余量 / 进度条）
+- 品牌色仅点缀关键元素：Qoder 绿 `#3a8a3d`（剩余量 / 进度条 / 选中按钮 / spinner / 重试按钮）、TokenHub 蓝 `#2563a8`（TokenHub 视图标题 / 剩余量 / 进度条 / 重试按钮）
+- 错误态按钮：重试（主操作，品牌色实心 + 循环箭头图标）与登录（次操作，白底灰描边 + 登录图标）横排并重，按视图品牌色自动切换
 - 警示色统一压暗：砖红 `#cc3d3d`（低日均可用 / 错误文案）、赭石 `#c87f1a`（中档日均可用 / 使用率 ≥80% 进度条）
 - 文字色基准：`#1a1a1a` / `#555` / `#9a9a9a` 三级灰
 - 设计存档：`配色方案预览.html` / `配色方案预览2.html`
@@ -47,7 +48,7 @@
 2. 开启右上角「开发者模式」
 3. 点击「加载已解压的扩展程序」
 4. 选择本插件目录（`qoder-credits-extension/`）
-5. 登录 [qoder.com](https://qoder.com) 与 [token-hub.alibaba-inc.com](https://token-hub.alibaba-inc.com/bridge/usage/analytics) 后，点击工具栏插件图标即可使用
+5. 登录 [qoder.com](https://qoder.com) 与 [token-hub.alibaba-inc.com](https://token-hub.alibaba-inc.com/bridge/usage/credits) 后，点击工具栏插件图标即可使用
 
 > 注意：manifest 变更（如新增 host_permissions / background service worker）后，需在 `chrome://extensions` 点击「重新加载」使新权限生效。
 
@@ -60,7 +61,7 @@
 - 默认加载「今天」的数据，点击按钮切换时间范围
 - 表格按日期倒序排列，每天末尾显示小计
 - Qoder 视图汇总行显示总积分、总花费、日均积分、日均花费；TokenHub 视图显示总积分、总调用、日均积分、日均调用（今天/昨天单日面板隐藏日均行）
-- 登录过期时点击「去登录」按钮按当前视图跳转对应平台重新登录
+- 请求失败时点击「登录」按钮按当前视图跳转对应平台重新登录（TokenHub/模型视图跳 credits 页）
 
 ## 技术栈
 

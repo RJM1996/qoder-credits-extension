@@ -349,23 +349,88 @@ body.view--tokenhub .summary-item--cost {
   display: none;
 }
 /* ---------- 去登录按钮（品牌绿点缀） ---------- */
+/* ---------- 错误态按钮（重试/登录横排并重，图标+颜色区分） ---------- */
+/* 按钮容器：水平并排、等高、间距 8px、整体居中（替换原纵向堆叠） */
+.state__actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* 按钮通用（两按钮视觉重量对等：同尺寸/圆角/内边距；
+   white-space: nowrap 防止窄空间下图标与文字换行堆叠） */
+.btn-retry,
 .btn-login {
-  margin-top: 8px;
-  margin-left: 8px;
-  padding: 6px 20px;
-  border: 1px solid #3a8a3d;
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px; /* 图标与文字间距 */
+  white-space: nowrap;
+  padding: 6px 16px;
   border-radius: 6px;
-  background: #3a8a3d;
-  color: #fff;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
-.btn-login:hover {
+/* 按钮内联 SVG 图标（currentColor 跟随文字色） */
+.btn-icon {
+  flex-shrink: 0;
+  display: block;
+}
+
+/* 重试：主操作，品牌色实心（Qoder 视图绿；TokenHub/模型视图蓝） */
+.btn-retry {
+  border: 1px solid #3a8a3d;
+  background: #3a8a3d;
+  color: #fff;
+}
+
+.btn-retry:hover {
   background: #2f7a32;
   border-color: #2f7a32;
+}
+
+body.view--tokenhub .btn-retry,
+body.view--models .btn-retry {
+  background: #2563a8;
+  border-color: #2563a8;
+}
+
+body.view--tokenhub .btn-retry:hover,
+body.view--models .btn-retry:hover {
+  background: #1d4f87;
+  border-color: #1d4f87;
+}
+
+/* 登录：次操作，中性描边（白底+灰描边+深灰文字，hover 微变） */
+.btn-login {
+  border: 1px solid #c9c9c9;
+  background: #fff;
+  color: #444;
+}
+
+.btn-login:hover {
+  border-color: #9a9a9a;
+  background: #fafafa;
+}
+
+/* 键盘可聚焦（focus 可见，WCAG 2.4.7） */
+.btn-retry:focus-visible,
+.btn-login:focus-visible {
+  outline: 2px solid #3a8a3d;
+  outline-offset: 2px;
+}
+
+body.view--tokenhub .btn-retry:focus-visible,
+body.view--models .btn-retry:focus-visible,
+body.view--tokenhub .btn-login:focus-visible,
+body.view--models .btn-login:focus-visible {
+  outline-color: #2563a8;
 }
 
 /* ---------- 汇总行（纯白底） ---------- */
@@ -446,23 +511,6 @@ body.view--tokenhub .summary-item--cost {
 
 @keyframes spin {
   to { transform: rotate(360deg); }
-}
-
-/* ---------- 重试按钮（品牌绿点缀） ---------- */
-.btn-retry {
-  margin-top: 12px;
-  padding: 6px 20px;
-  border: none;
-  border-radius: 6px;
-  background: #3a8a3d;
-  color: #fff;
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.btn-retry:hover {
-  background: #2f7a32;
 }
 
 /* ---------- 表格 ---------- */

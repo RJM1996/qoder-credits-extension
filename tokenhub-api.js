@@ -38,7 +38,7 @@ const TOKENHUB_API_URL = 'https://token-hub.alibaba-inc.com/bridge/api/user/usag
 const TOKENHUB_QUOTA_API_URL = 'https://token-hub.alibaba-inc.com/bridge/api/user/usage/credits/quota-summary';
 
 /** TokenHub 登录/用量分析页（登录过期跳转目标） */
-const TOKENHUB_LOGIN_URL = 'https://token-hub.alibaba-inc.com/bridge/usage/analytics';
+const TOKENHUB_LOGIN_URL = 'https://token-hub.alibaba-inc.com/bridge/usage/credits';
 
 /** 每页条数（接口默认 20，提升到 100 减少轮次） */
 const TOKENHUB_PAGE_SIZE = 100;

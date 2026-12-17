@@ -222,11 +222,12 @@ function isAuthError(err) {
  * 打开登录/用量页面（按当前视图跳转）
  *
  * Qoder → qoder.com/account/usage
- * TokenHub → token-hub.alibaba-inc.com/bridge/usage/analytics
+ * TokenHub/模型 → token-hub.alibaba-inc.com/bridge/usage/credits（credits 页，
+ *   含登录入口；请求失败与登录过期统一跳此页，避免两套跳转地址）
  * popup 中使用 chrome.tabs.create，打开后 popup 自动关闭属正常行为。
  */
 function openLoginPage() {
-  const url = currentView === 'tokenhub'
+  const url = currentView === 'tokenhub' || currentView === 'models'
     ? window.TokenHubAPI.TOKENHUB_LOGIN_URL
     : 'https://qoder.com/account/usage';
   if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
@@ -348,11 +349,11 @@ async function loadModelView() {
       modelViewState.loaded = true;
     }
   } catch (err) {
-    // 加载失败：显示错误提示；登录过期显示「去登录」
+    // 加载失败：显示错误提示 + 「登录」按钮（不区分失败类型——失败常为
+    // 登录态问题，credits 页有登录入口，统一给跳转出口）
     modelViewState.lastError = err;
-    const isAuth = isAuthError(err);
-    if (errorTextEl) errorTextEl.textContent = isAuth ? '登录已过期' : (err.message || '加载失败，请重试');
-    if (loginBtn) loginBtn.style.display = isAuth ? 'inline-block' : 'none';
+    if (errorTextEl) errorTextEl.textContent = err.message || '加载失败，请重试';
+    if (loginBtn) loginBtn.style.display = 'inline-flex'; // 与 CSS .btn-login 的 display 一致（inline-block 会覆盖 inline-flex 导致图标文字换行堆叠）
     if (errorEl) errorEl.style.display = 'flex';
   } finally {
     modelViewState.loading = false;
@@ -716,11 +717,12 @@ function dom_quotaCardSafe() {
 }
 
 /**
- * 打开 qoder.com 登录/用量页面（保留旧函数名兼容，实际按视图跳转）
+ * 打开 qoder.com 登录/用量页面（保留旧函数名兼容，实际按视图跳转：
+ * Qoder → qoder.com/account/usage；TokenHub/模型 → TokenHub credits 页）
  * popup 中使用 chrome.tabs.create，打开后 popup 自动关闭属正常行为。
  */
 function openLoginPage() {
-  const url = currentView === 'tokenhub'
+  const url = currentView === 'tokenhub' || currentView === 'models'
     ? window.TokenHubAPI.TOKENHUB_LOGIN_URL
     : 'https://qoder.com/account/usage';
   if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
@@ -953,8 +955,9 @@ async function loadTokenHubData(range) {
       return;
     }
 
-    // 显示错误（登录过期时附带"去登录"按钮，跳转 TokenHub 登录页）
-    window.QoderRenderer.showError(err.message || '未知错误', isAuthError(err));
+    // 显示错误（TokenHub 视图：请求失败不区分类型均显示「登录」按钮，
+    // 跳转 TokenHub credits 页——失败常为登录态问题，统一给跳转出口）
+    window.QoderRenderer.showError(err.message || '未知错误', isAuthError(err), true);
   } finally {
     // 仅当本次加载仍是最新时才恢复按钮（旧加载不覆盖新加载的禁用状态）
     if (isLatestTokenHubGeneration(generation)) {
@@ -1014,11 +1017,11 @@ function initPopup() {
     loginBtn.addEventListener('click', openLoginPage);
   }
 
-  // 绑定模型视图的"去登录"按钮（模型 tab 下登录过期时显示，跳转 TokenHub 登录页）
+  // 绑定模型视图的"登录"按钮（模型 tab 下请求失败时显示，跳转 TokenHub credits 页）
   const modelLoginBtn = document.getElementById('modelLoginBtn');
   if (modelLoginBtn) {
     modelLoginBtn.addEventListener('click', () => {
-      // 模型视图数据来自 TokenHub quota-summary，登录过期固定跳 TokenHub
+      // 模型视图数据来自 TokenHub quota-summary，固定跳 TokenHub credits 页
       if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
         chrome.tabs.create({ url: window.TokenHubAPI.TOKENHUB_LOGIN_URL, active: true });
       } else {
