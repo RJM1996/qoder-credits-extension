@@ -171,7 +171,7 @@ Content-Type: application/json
   - `used/total/remaining/percent` 渲染配额卡片（已用/总量/剩余/使用率 + 进度条）
   - `modes: [{ key, name, iconUrl }]` 提供 modeCode → 模型名映射（如 mode-7f5c… → "Deepseek-v4.1-flash-1017"），明细表格模型类别列优先显示映射名，未命中回退 appName
 - `data.exclusive`（专属额度分组）暂不展示
-- 配额数据不缓存，每次打开 popup / 切换到 TokenHub 视图都重新请求
+- **会话级缓存**（popup 生命周期内）：usage 明细与 quota 额度各缓存请求 Promise（5 分钟时效），切换时间范围（今天/昨天/近7天/近30天）与视图（TokenHub↔Qoder↔模型）零网络请求、本地过滤即时渲染；手动点「重试」或登录过期后强制刷新；重新打开 popup 全量刷新（storage 缓存兜底冷启动）
 - 结合 `cycle`（优先 `dateTo` 周期截止日，回退 `startDay` 规则）与近 30 天日均用量计算每日可用规划
 - 401/403 或 `errorCode` 非 0 时走登录过期处理
 

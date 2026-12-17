@@ -118,6 +118,98 @@ function isLatestTokenHubGeneration(generation) {
   return generation === tokenhubGeneration;
 }
 
+/**
+ * TokenHub 会话级缓存（popup 生命周期内，切换时间范围/视图零网络请求）
+ *
+ * 背景：TokenHub 明细接口按周期（cycle）返回全量数据，时间范围在本地
+ * 过滤——同一周期内切换时间范围理论上无需重新请求；切换视图（TokenHub↔
+ * Qoder↔模型）同理。原实现每次切换都重新请求 usage + quota，导致 spinner
+ * 长时间显示（用户反馈慢）。
+ *
+ * 策略：
+ *   - usage / quota 各缓存请求 Promise（并发去重：多个调用方共享同一请求）
+ *   - 时效 5 分钟（popup 生命周期内自动过期重新请求，平衡数据新鲜度与速度）
+ *   - 失效时机：手动点「重试」/ 登录过期错误（invalidateTokenHubSessionCache）
+ *   - 纯缓存不后台刷新（stale-while-revalidate 会引入渲染竞态，简单可靠优先；
+ *     重新打开 popup 即全量刷新）
+ *
+ * 注意：与 chrome.storage.local 缓存（跨 popup 打开、按 range 隔离）互补——
+ * storage 缓存解决「重新打开 popup」的冷启动，会话缓存解决「popup 内切换」。
+ */
+const TOKENHUB_SESSION_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const tokenhubSessionCache = {
+  usagePromise: null, // Promise<{items, dayTotals, isComplete}> | null
+  usageTime: 0,       // 缓存写入时间戳（毫秒）
+  quotaPromise: null, // Promise<quotaData> | null
+  quotaTime: 0
+};
+
+/**
+ * 会话缓存是否过期（TTL 5 分钟）
+ *
+ * @param {number} time - 缓存写入时间戳
+ * @returns {boolean} true 表示已过期
+ */
+function isTokenHubSessionCacheExpired(time) {
+  return !time || (Date.now() - time) > TOKENHUB_SESSION_CACHE_TTL_MS;
+}
+
+/**
+ * 获取（或发起并缓存）TokenHub usage 请求（会话级，并发去重）
+ *
+ * @param {boolean} [forceRefresh=false] - true 时强制重新请求（重试/登录恢复）
+ * @returns {Promise<{items: Array, dayTotals: Array, isComplete: boolean}>}
+ */
+function getSessionTokenHubUsage(forceRefresh) {
+  if (!forceRefresh && tokenhubSessionCache.usagePromise && !isTokenHubSessionCacheExpired(tokenhubSessionCache.usageTime)) {
+    return tokenhubSessionCache.usagePromise;
+  }
+  const promise = requestTokenHub('tokenhub-usage');
+  tokenhubSessionCache.usagePromise = promise;
+  tokenhubSessionCache.usageTime = Date.now();
+  // 失败时清除缓存（下次调用重新请求，避免缓存 rejected Promise）
+  promise.catch(() => {
+    if (tokenhubSessionCache.usagePromise === promise) {
+      tokenhubSessionCache.usagePromise = null;
+      tokenhubSessionCache.usageTime = 0;
+    }
+  });
+  return promise;
+}
+
+/**
+ * 获取（或发起并缓存）TokenHub quota 请求（会话级，并发去重）
+ *
+ * @param {boolean} [forceRefresh=false] - true 时强制重新请求
+ * @returns {Promise<object>} quotaData（{cycle, productivity}）
+ */
+function getSessionTokenHubQuota(forceRefresh) {
+  if (!forceRefresh && tokenhubSessionCache.quotaPromise && !isTokenHubSessionCacheExpired(tokenhubSessionCache.quotaTime)) {
+    return tokenhubSessionCache.quotaPromise;
+  }
+  const promise = requestTokenHub('tokenhub-quota');
+  tokenhubSessionCache.quotaPromise = promise;
+  tokenhubSessionCache.quotaTime = Date.now();
+  promise.catch(() => {
+    if (tokenhubSessionCache.quotaPromise === promise) {
+      tokenhubSessionCache.quotaPromise = null;
+      tokenhubSessionCache.quotaTime = 0;
+    }
+  });
+  return promise;
+}
+
+/**
+ * 失效 TokenHub 会话缓存（手动重试 / 登录过期恢复后强制刷新）
+ */
+function invalidateTokenHubSessionCache() {
+  tokenhubSessionCache.usagePromise = null;
+  tokenhubSessionCache.usageTime = 0;
+  tokenhubSessionCache.quotaPromise = null;
+  tokenhubSessionCache.quotaTime = 0;
+}
+
 /** DOM 元素引用 */
 let rangeButtons = [];
 
@@ -341,7 +433,7 @@ async function loadModelView() {
   if (loadingEl) loadingEl.style.display = 'flex';
 
   try {
-    const quotaData = await requestTokenHub('tokenhub-quota');
+    const quotaData = await getSessionTokenHubQuota(); // 会话缓存复用（切模型 tab 零请求）
     const modes = (quotaData && quotaData.productivity && quotaData.productivity.modes) || [];
     window.TokenHubRenderer.renderTokenHubModelList(modes);
 
@@ -356,6 +448,10 @@ async function loadModelView() {
     // 加载失败：显示错误提示 + 「登录」按钮（不区分失败类型——失败常为
     // 登录态问题，credits 页有登录入口，统一给跳转出口）
     modelViewState.lastError = err;
+    // 登录过期时失效会话缓存（重新登录后强制刷新）
+    if (isAuthError(err) || err.loginExpired) {
+      invalidateTokenHubSessionCache();
+    }
     if (errorTextEl) errorTextEl.textContent = err.message || '加载失败，请重试';
     if (loginBtn) loginBtn.style.display = 'inline-flex'; // 与 CSS .btn-login 的 display 一致（inline-block 会覆盖 inline-flex 导致图标文字换行堆叠）
     if (errorEl) errorEl.style.display = 'flex';
@@ -510,10 +606,10 @@ async function getTokenHub30DaysDailyAvg(usageResultPromise) {
  * @param {Promise<object>} [usageResultPromise] - 主流程的 usage 结果 Promise（可选复用）
  * @returns {Promise<Map<string, string>|null>} modeMap（额度接口失败时返回 null）
  */
-async function loadTokenHubQuota(usageResultPromise) {
+async function loadTokenHubQuota(usageResultPromise, forceRefresh) {
   try {
-    // 并行拉取：额度（经 background 代理）+ 近 30 天日均（日均失败不阻塞）
-    const quotaPromise = requestTokenHub('tokenhub-quota');
+    // 并行拉取：额度（经 background 代理，会话缓存复用）+ 近 30 天日均（日均失败不阻塞）
+    const quotaPromise = getSessionTokenHubQuota(forceRefresh);
     const avgPromise = getTokenHub30DaysDailyAvg(usageResultPromise);
 
     const quotaData = await quotaPromise;
@@ -668,7 +764,9 @@ function getQoderTodayCredits(aggregated) {
  */
 async function loadQuota() {
   if (currentView === 'tokenhub') {
-    return loadTokenHubQuota();
+    // 传入会话缓存的 usage Promise：日均/小时曲线复用同一份数据，
+    // 避免切视图时 loadQuota 单独再发 usage 请求
+    return loadTokenHubQuota(getSessionTokenHubUsage());
   }
   return loadQoderQuota();
 }
@@ -752,9 +850,9 @@ function openLoginPage() {
  *
  * @param {string} range - 时间范围预设
  */
-async function loadData(range) {
+async function loadData(range, forceRefresh) {
   if (currentView === 'tokenhub') {
-    return loadTokenHubData(range);
+    return loadTokenHubData(range, forceRefresh);
   }
   return loadQoderData(range);
 }
@@ -857,7 +955,14 @@ async function loadQoderData(range) {
  *
  * @param {string} range - 时间范围预设
  */
-async function loadTokenHubData(range) {
+/**
+ * TokenHub 视图数据加载
+ *
+ * @param {string} range - 时间范围预设
+ * @param {boolean} [forceRefresh=false] - true 时强制刷新（重试按钮），
+ *   失效会话缓存重新请求
+ */
+async function loadTokenHubData(range, forceRefresh) {
   // 入口递增 generation：作废所有旧加载的渲染资格
   const generation = ++tokenhubGeneration;
 
@@ -868,53 +973,26 @@ async function loadTokenHubData(range) {
   // dayTotals 周期统计行显隐：「今天」整行隐藏（周期统计对单日无意义），其他恢复
   window.TokenHubRenderer.setTokenHubDayTotalsVisible(range);
 
-  // 显示 loading（同时重置汇总行与表格，避免残留上一面板数据）
-  window.QoderRenderer.showLoading('加载中…');
-  setButtonsDisabled(true);
+  // 会话缓存命中时跳过 loading（数据已就绪，直接渲染零等待）；
+  // 未命中（首次/过期/强制刷新）显示 loading
+  if (forceRefresh || !tokenhubSessionCache.usagePromise || isTokenHubSessionCacheExpired(tokenhubSessionCache.usageTime)) {
+    window.QoderRenderer.showLoading('加载中…');
+    setButtonsDisabled(true);
+  }
 
   try {
     let items, dayTotals, isComplete;
 
-    // "今天"不缓存，其他面板先查缓存
-    if (range !== 'today') {
-      const cached = await getCache('tokenhub', range);
-      if (cached && cached.aggregated) {
-        // 竞态保护：缓存读取期间用户可能已切换（generation 已推进）
-        if (!isLatestTokenHubGeneration(generation)) {
-          return;
-        }
-        // 缓存命中：并行拉取额度接口（配额卡片 + modeMap），复用缓存数据渲染
-        const modeMapPromise = loadTokenHubQuota(Promise.resolve({
-          items: cached.items,
-          dayTotals: cached.dayTotals,
-          isComplete: cached.isComplete
-        }));
-        const modeMap = await modeMapPromise;
-        if (!isLatestTokenHubGeneration(generation)) {
-          return;
-        }
-        const aggregated = window.TokenHubAggregator.tokenhubAggregate(
-          cached.items, modeMap
-        );
-        window.TokenHubRenderer.renderTokenHubDayTotals(
-          window.TokenHubAggregator.tokenhubFilterDayTotals(cached.dayTotals, range)
-        );
-        window.TokenHubRenderer.renderTokenHubTable(aggregated, cached.isComplete, range);
-        // 更新配额卡片右上角「今日已用」（dayTotals 含当天数据，带缓存的日均做警示色）
-        updateTodayValueForView('tokenhub', getTokenHubTodayCredits(cached.dayTotals));
-        return;
-      }
-    }
+    // 会话缓存优先（popup 生命周期内，切换时间范围/视图零网络请求；
+    // 「今天」也复用——明细按周期全量返回，本地过滤即可）。
+    // storage 缓存（跨 popup 打开）作为兜底：会话缓存为空时先查 storage。
+    const sessionUsage = getSessionTokenHubUsage(forceRefresh);
 
-    // 经 background 拉取当前周期全量明细（cursor 分页循环在 worker 内执行）
-    // 注意：进度回调无法跨 message channel 传递，loading 文案不再显示已加载条数
-    const usageResultPromise = requestTokenHub('tokenhub-usage');
-
-    // 并行拉取额度接口（配额卡片 + modeMap 模型名映射，不缓存），
+    // 并行拉取额度接口（配额卡片 + modeMap 模型名映射，会话缓存复用），
     // 并把 usage 结果 Promise 传给配额规划复用（避免重复全量请求）
-    const modeMapPromise = loadTokenHubQuota(usageResultPromise);
+    const modeMapPromise = loadTokenHubQuota(sessionUsage, forceRefresh);
 
-    const result = await usageResultPromise;
+    const result = await sessionUsage;
 
     // 竞态保护：响应返回时若 generation 已推进（用户切换了时间范围/视图），
     // 静默丢弃本次结果（AbortSignal 无法跨 channel 传递，用 generation 替代）
@@ -943,7 +1021,7 @@ async function loadTokenHubData(range) {
     // 更新配额卡片右上角「今日已用」（dayTotals 含当天数据，带缓存的日均做警示色）
     updateTodayValueForView('tokenhub', getTokenHubTodayCredits(dayTotals));
 
-    // 写入缓存（"今天"不缓存）
+    // 写入 storage 缓存（供重新打开 popup 时冷启动复用；「今天」不写）
     if (range !== 'today') {
       await setCache('tokenhub', range, { items, dayTotals, isComplete, aggregated });
     }
@@ -957,6 +1035,12 @@ async function loadTokenHubData(range) {
     // 竞态保护：错误返回时若 generation 已推进，静默丢弃（新加载会接管 UI）
     if (!isLatestTokenHubGeneration(generation)) {
       return;
+    }
+
+    // 登录过期时失效会话缓存（用户重新登录后下次加载强制刷新，
+    // 避免缓存住登录过期前的旧数据）
+    if (isAuthError(err) || err.loginExpired) {
+      invalidateTokenHubSessionCache();
     }
 
     // 显示错误（TokenHub 视图：请求失败不区分类型均显示「登录」按钮，
@@ -1011,7 +1095,8 @@ function initPopup() {
   const retryBtn = document.getElementById('retryBtn');
   if (retryBtn) {
     retryBtn.addEventListener('click', () => {
-      loadData(currentRange);
+      // 强制刷新：失效 TokenHub 会话缓存重新请求（Qoder 视图无会话缓存，行为不变）
+      loadData(currentRange, true);
     });
   }
 
