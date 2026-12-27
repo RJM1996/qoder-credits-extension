@@ -1,4 +1,5 @@
 node_modules/
+.oil-ui/
 dist/
 build/
 .DS_Store

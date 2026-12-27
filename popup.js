@@ -4,9 +4,9 @@
  * ============================================================
  *
  * 职责：
- *   1. 顶部 TokenHub | Qoder 视图切换（tab，默认 TokenHub），两视图共用时间筛选与表格布局
- *   2. DOMContentLoaded 时默认选中"今天"并触发数据加载
- *   3. 监听时间范围按钮点击，切换 active 状态并重新加载数据
+ *   1. 顶部 TokenHub | Qoder | 模型 视图切换（默认 TokenHub 余量驾驶舱）
+ *   2. DOMContentLoaded 时 TokenHub 默认加载「近7天」驾驶舱（周期全量 + 额度并行拉取）
+ *   3. TokenHub 近7天/近14天/本周期在本地切换零额外请求；Qoder 沿用原有时间范围按钮
  *   4. 加载中显示 loading 状态，加载完成隐藏
  *   5. 加载失败显示错误信息和重试按钮
  *   6. Qoder 视图：api.js 获取 → aggregator.js 聚合 → renderer.js 渲染
@@ -19,7 +19,7 @@
  *   - 用户快速切换时间范围/视图时取消上一个请求（AbortController）
  *   - "今天"面板每次都重新请求，其他面板数据缓存一天
  *   - 配额数据不缓存，每次打开 popup 都重新请求
- *   - TokenHub 接口按周期返回全量明细，本地按时间范围过滤
+ *   - TokenHub 驾驶舱拉一次周期全量明细 + 额度摘要，本地按 chargedAt 过滤范围
  * ============================================================
  */
 
@@ -48,7 +48,7 @@ let currentAbortController = null;
  * TokenHub 加载代数（generation）计数器
  *
  * 竞态保护设计（第四轮修复）：
- *   递增只发生在 loadTokenHubData 入口（用户切换时间范围/视图触发新的
+ *   递增只发生在 loadTokenHubDashboard 入口（用户切换视图/刷新触发新的
  *   加载），渲染前比对此代数判断结果是否过期。
  *
  *   早期 requestId 方案的缺陷：所有 background 请求（主 usage / quota /
@@ -61,6 +61,13 @@ let currentAbortController = null;
  *   的请求不再影响主流程的有效性判断。
  */
 let tokenhubGeneration = 0;
+
+/** TokenHub 驾驶舱独立时间范围（'7days' | '14days' | 'cycle'），不影响 Qoder 的 currentRange */
+let tokenhubRange = '7days';
+
+/** TokenHub 驾驶舱最近一次成功快照（用于缓存恢复与范围本地切换） */
+let tokenhubDashboardSnapshot = null;
+let tokenhubDashboardInFlight = null;
 
 /**
  * 调用 background 执行 TokenHub 请求
@@ -289,6 +296,10 @@ function getCacheKey(view, range) {
 async function getCache(view, range) {
   return new Promise(resolve => {
     chrome.storage.local.get(getCacheKey(view, range), result => {
+      if (chrome.runtime.lastError) {
+        resolve(null);
+        return;
+      }
       resolve(result[getCacheKey(view, range)] || null);
     });
   });
@@ -306,7 +317,31 @@ async function setCache(view, range, data) {
   const obj = {};
   obj[key] = data;
   return new Promise(resolve => {
-    chrome.storage.local.set(obj, resolve);
+    chrome.storage.local.set(obj, () => {
+      const err = chrome.runtime.lastError;
+      if (!err) {
+        resolve(true);
+        return;
+      }
+      // 配额满时清理旧版 TokenHub storage 大缓存（新驾驶舱仅用会话内缓存）后重试一次
+      chrome.storage.local.get(null, all => {
+        const keys = Object.keys(all || {});
+        const staleKeys = keys.filter(k => k.indexOf('cache_tokenhub_') === 0 && k !== key);
+        if (!staleKeys.length) {
+          resolve(false);
+          return;
+        }
+        chrome.storage.local.remove(staleKeys, () => {
+          if (chrome.runtime.lastError) {
+            resolve(false);
+            return;
+          }
+          chrome.storage.local.set(obj, () => {
+            resolve(!chrome.runtime.lastError);
+          });
+        });
+      });
+    });
   });
 }
 
@@ -392,6 +427,7 @@ function switchView(view) {
   // body 类切换（CSS 隐藏 TokenHub 视图的花费列与花费汇总项；
   // 模型视图隐藏时间筛选/汇总行/明细表格）
   document.body.classList.toggle('view--tokenhub', view === 'tokenhub');
+  document.body.classList.toggle('view--qoder', view === 'qoder');
   document.body.classList.toggle('view--models', view === 'models');
 
   // 切换卡片区域
@@ -400,8 +436,10 @@ function switchView(view) {
   const modelView = document.getElementById('modelView');
   if (view === 'tokenhub') {
     if (quotaCard) quotaCard.style.display = 'none';
-    if (tokenhubCard) tokenhubCard.style.display = 'none'; // 数据加载后由 renderTokenHubCard 显示
+    if (tokenhubCard) tokenhubCard.style.display = 'none';
     if (modelView) modelView.style.display = 'none';
+    loadTokenHubDashboard(false);
+    return; // TokenHub 使用独立余量驾驶舱，不加载旧表格或 Qoder 配额卡
   } else if (view === 'models') {
     // 模型视图：隐藏两个配额卡片，显示模型视图容器（内容由 loadModelView 填充）
     if (quotaCard) quotaCard.style.display = 'none';
@@ -441,12 +479,18 @@ const modelViewState = {
  *   3. 失败 → 显示错误提示；登录过期（401/403）显示「去登录」按钮
  *   （跳转 TokenHub 登录页，复用 openLoginPage 逻辑）
  */
-async function loadModelView() {
+async function loadModelView(forceReload) {
   const listEl = document.getElementById('tokenhubModelList');
   const loadingEl = document.getElementById('modelLoadingState');
   const errorEl = document.getElementById('modelErrorState');
   const errorTextEl = document.getElementById('modelErrorText');
   const loginBtn = document.getElementById('modelLoginBtn');
+  const retryBtn = document.getElementById('modelRetryBtn');
+
+  if (forceReload) {
+    modelViewState.loaded = false;
+    modelViewState.lastError = null;
+  }
 
   // 已成功加载：直接显示列表（隐藏空态）
   if (modelViewState.loaded) {
@@ -462,6 +506,7 @@ async function loadModelView() {
 
   if (listEl) listEl.style.display = 'none';
   if (errorEl) errorEl.style.display = 'none';
+  if (loginBtn) loginBtn.style.display = 'none';
   if (loadingEl) loadingEl.style.display = 'flex';
 
   try {
@@ -472,6 +517,8 @@ async function loadModelView() {
     // 空列表：显示提示（接口正常但无可用模型）
     if (modes.length === 0) {
       if (errorTextEl) errorTextEl.textContent = '暂无可用模型数据';
+      if (loginBtn) loginBtn.style.display = 'none';
+      if (retryBtn) retryBtn.style.display = 'inline-flex';
       if (errorEl) errorEl.style.display = 'flex';
     } else {
       modelViewState.loaded = true;
@@ -485,6 +532,7 @@ async function loadModelView() {
       invalidateTokenHubSessionCache();
     }
     if (errorTextEl) errorTextEl.textContent = err.message || '加载失败，请重试';
+    if (retryBtn) retryBtn.style.display = 'inline-flex';
     if (loginBtn) loginBtn.style.display = 'inline-flex'; // 与 CSS .btn-login 的 display 一致（inline-block 会覆盖 inline-flex 导致图标文字换行堆叠）
     if (errorEl) errorEl.style.display = 'flex';
   } finally {
@@ -823,11 +871,7 @@ function getQoderTodayCredits(aggregated) {
  */
 async function loadQuota() {
   if (currentView === 'tokenhub') {
-    // 传入会话缓存的 usage Promise（仅 7days/30days 等全量范围）：
-    // 日均/小时曲线复用同一份数据，避免切视图时 loadQuota 单独再发 usage 请求；
-    // 「今天」/「昨天」单日数据不适用 30 天日均，传 null 走缓存/后台补全链路
-    const fullRange = (currentRange === '7days' || currentRange === '30days') ? currentRange : null;
-    return loadTokenHubQuota(fullRange ? getSessionTokenHubUsage(fullRange) : null);
+    return loadTokenHubDashboard(false);
   }
   return loadQoderQuota();
 }
@@ -913,7 +957,7 @@ function openLoginPage() {
  */
 async function loadData(range, forceRefresh) {
   if (currentView === 'tokenhub') {
-    return loadTokenHubData(range, forceRefresh);
+    return loadTokenHubDashboard(!!forceRefresh);
   }
   return loadQoderData(range);
 }
@@ -1021,101 +1065,74 @@ async function loadQoderData(range) {
  * @param {boolean} [forceRefresh=false] - true 时强制刷新（重试按钮），
  *   失效会话缓存重新请求
  */
-async function loadTokenHubData(range, forceRefresh) {
-  // 入口递增 generation：作废所有旧加载的渲染资格
+async function loadTokenHubDashboard(forceRefresh) {
+  if (tokenhubDashboardInFlight) return tokenhubDashboardInFlight;
+
+  // 已有本 popup 会话快照：切换视图或重开加载直接复用，刷新按钮可强制重拉
+  if (!forceRefresh && tokenhubDashboardSnapshot) {
+    window.TokenHubCockpit.renderDashboard(tokenhubDashboardSnapshot, tokenhubRange);
+    window.TokenHubCockpit.setLoading(false);
+    return tokenhubDashboardSnapshot;
+  }
+
   const generation = ++tokenhubGeneration;
+  const task = (async () => {
+    window.TokenHubCockpit.setLoading(true);
+    try {
+      if (forceRefresh) invalidateTokenHubSessionCache();
 
-  // 更新当前选中
-  currentRange = range;
-  setActiveButton(range);
+      // 驾驶舱默认拉一次周期全量明细（近7天/近14天/本周期本地过滤，零重复请求）
+      // 并行拉取 quota-summary 获取配额、周期日期与模型名映射
+      const usagePromise = getSessionTokenHubUsage('7days', forceRefresh);
+      const quotaPromise = getSessionTokenHubQuota(forceRefresh);
+      const [result, quotaData] = await Promise.all([usagePromise, quotaPromise]);
 
-  // dayTotals 周期统计行显隐：「今天」整行隐藏（周期统计对单日无意义），其他恢复
-  window.TokenHubRenderer.setTokenHubDayTotalsVisible(range);
+      if (!isLatestTokenHubGeneration(generation)) return null;
 
-  // 会话缓存命中时跳过 loading（数据已就绪，直接渲染零等待）；
-  // 未命中（首次/过期/强制刷新）显示 loading
-  const cachedEntry = tokenhubSessionCache.usageByRange[range];
-  if (forceRefresh || !cachedEntry || !cachedEntry.promise || isTokenHubSessionCacheExpired(cachedEntry.time)) {
-    window.QoderRenderer.showLoading('加载中…');
-    setButtonsDisabled(true);
-  }
+      const modeMap = window.TokenHubQuota.buildModeNameMap(quotaData);
+      const snapshot = {
+        items: Array.isArray(result.items) ? result.items : [],
+        dayTotals: Array.isArray(result.dayTotals) ? result.dayTotals : [],
+        isComplete: result.isComplete !== false,
+        quotaData,
+        modeMap,
+        receivedAt: Date.now()
+      };
+      tokenhubDashboardSnapshot = snapshot;
 
-  try {
-    let items, dayTotals, isComplete;
+      // 同步预热「模型」tab 数据，切过去可直接显示
+      const modes = (quotaData.productivity && Array.isArray(quotaData.productivity.modes))
+        ? quotaData.productivity.modes
+        : [];
+      if (modes.length > 0) {
+        modelViewState.loaded = true;
+        window.TokenHubRenderer.renderTokenHubModelList(modes);
+      }
 
-    // 会话缓存按时间范围分 key（popup 生命周期内，切换时间范围/视图零网络
-    // 请求；today/yesterday → date 单日查询，7days/30days → 周期全量）。
-    // storage 缓存（跨 popup 打开）作为兜底：会话缓存为空时先查 storage。
-    const sessionUsage = getSessionTokenHubUsage(range, forceRefresh);
-
-    // 并行拉取额度接口（配额卡片 + modeMap 模型名映射，会话缓存复用）。
-    // 7days/30days 时把 usage 结果 Promise 传给配额规划复用（避免重复全量
-    // 请求）；today/yesterday 单日数据不适用 30 天日均，传 null 走缓存/
-    // 后台补全链路（预估首开降级「—」，异步补全后下次恢复）
-    const isFullRange = (range === '7days' || range === '30days');
-    const modeMapPromise = loadTokenHubQuota(isFullRange ? sessionUsage : null, forceRefresh);
-
-    const result = await sessionUsage;
-
-    // 竞态保护：响应返回时若 generation 已推进（用户切换了时间范围/视图），
-    // 静默丢弃本次结果（AbortSignal 无法跨 channel 传递，用 generation 替代）
-    if (!isLatestTokenHubGeneration(generation)) {
-      return;
+      if (currentView === 'tokenhub') {
+        window.TokenHubCockpit.renderDashboard(snapshot, tokenhubRange);
+      }
+      return snapshot;
+    } catch (err) {
+      if (isAuthError(err) || err.loginExpired) invalidateTokenHubSessionCache();
+      if (isLatestTokenHubGeneration(generation) && currentView === 'tokenhub') {
+        window.TokenHubCockpit.showError(err, tokenhubDashboardSnapshot);
+      }
+      return null;
+    } finally {
+      if (isLatestTokenHubGeneration(generation)) {
+        window.TokenHubCockpit.setLoading(false);
+      }
     }
+  })();
 
-    items = result.items;
-    dayTotals = result.dayTotals;
-    isComplete = result.isComplete;
-
-    // 等待额度接口返回 modeMap（配额卡片已由 loadTokenHubQuota 渲染）
-    const modeMap = await modeMapPromise;
-
-    // 本地按时间范围过滤（chargedAt）——单日查询结果本身就是当天数据，
-    // 过滤为幂等操作（防御接口返回越界数据）；全量数据按范围裁剪
-    const filteredItems = window.TokenHubAggregator.tokenhubFilterByRange(items, range);
-    const filteredDayTotals = window.TokenHubAggregator.tokenhubFilterDayTotals(dayTotals, range);
-
-    // 聚合数据（modeMap 解析模型名：modeCode 命中映射用具体模型名，未命中回退 appName）
-    const aggregated = window.TokenHubAggregator.tokenhubAggregate(filteredItems, modeMap);
-
-    // 渲染 dayTotals 周期汇总子行（配额卡片下方）+ 表格
-    window.TokenHubRenderer.renderTokenHubDayTotals(filteredDayTotals);
-    window.TokenHubRenderer.renderTokenHubTable(aggregated, isComplete, range);
-
-    // 更新配额卡片右上角「今日已用」（dayTotals 含当天数据，带缓存的日均做警示色）
-    updateTodayValueForView('tokenhub', getTokenHubTodayCredits(dayTotals));
-
-    // 写入 storage 缓存（供重新打开 popup 时冷启动复用；「今天」不写）
-    if (range !== 'today') {
-      await setCache('tokenhub', range, { items, dayTotals, isComplete, aggregated });
-    }
-
-  } catch (err) {
-    // 如果是 AbortError（用户主动取消），不显示错误
-    if (err.message && (err.message.includes('取消') || err.name === 'AbortError')) {
-      return;
-    }
-
-    // 竞态保护：错误返回时若 generation 已推进，静默丢弃（新加载会接管 UI）
-    if (!isLatestTokenHubGeneration(generation)) {
-      return;
-    }
-
-    // 登录过期时失效会话缓存（用户重新登录后下次加载强制刷新，
-    // 避免缓存住登录过期前的旧数据）
-    if (isAuthError(err) || err.loginExpired) {
-      invalidateTokenHubSessionCache();
-    }
-
-    // 显示错误（TokenHub 视图：请求失败不区分类型均显示「登录」按钮，
-    // 跳转 TokenHub credits 页——失败常为登录态问题，统一给跳转出口）
-    window.QoderRenderer.showError(err.message || '未知错误', isAuthError(err), true);
-  } finally {
-    // 仅当本次加载仍是最新时才恢复按钮（旧加载不覆盖新加载的禁用状态）
-    if (isLatestTokenHubGeneration(generation)) {
-      setButtonsDisabled(false);
-    }
-  }
+  tokenhubDashboardInFlight = task;
+  task.then(() => {
+    if (tokenhubDashboardInFlight === task) tokenhubDashboardInFlight = null;
+  }, () => {
+    if (tokenhubDashboardInFlight === task) tokenhubDashboardInFlight = null;
+  });
+  return task;
 }
 
 /**
@@ -1131,9 +1148,26 @@ async function loadTokenHubData(range, forceRefresh) {
  *   7. 并行加载配额卡片（不缓存，每次刷新）
  */
 function initPopup() {
+  // 同步三视图互斥 body 类（view--tokenhub / view--qoder / view--models）
+  document.body.classList.toggle('view--tokenhub', currentView === 'tokenhub');
+  document.body.classList.toggle('view--qoder', currentView === 'qoder');
+  document.body.classList.toggle('view--models', currentView === 'models');
+
   // 初始化 renderer
   window.QoderRenderer.initRenderer();
   window.TokenHubRenderer.initTokenHubRenderer();
+  window.TokenHubCockpit.init({
+    onRangeChange(range) {
+      tokenhubRange = range;
+    },
+    onRefresh() {
+      loadTokenHubDashboard(true);
+    },
+    onRetry() {
+      loadTokenHubDashboard(true);
+    },
+    onLogin: openLoginPage
+  });
 
   // 获取所有时间范围按钮
   rangeButtons = Array.from(document.querySelectorAll('.range-btn'));
@@ -1183,12 +1217,22 @@ function initPopup() {
     });
   }
 
-  // 默认加载"今天"数据（默认 TokenHub 视图，body 初始类 view--tokenhub
-  // 与 tab 初始 active 态已在 popup.html 中静态设置，与 currentView 一致）
-  loadData('today');
+  // 模型视图错误/空态「重试」按钮：强制重新拉取 quota-summary
+  const modelRetryBtn = document.getElementById('modelRetryBtn');
+  if (modelRetryBtn) {
+    modelRetryBtn.addEventListener('click', () => {
+      invalidateTokenHubSessionCache();
+      loadModelView(true);
+    });
+  }
 
-  // 并行加载配额卡片（不阻塞主表格，按默认视图分发）
-  loadQuota();
+  // 默认 TokenHub 余量驾驶舱（近7天趋势）；Qoder 视图保持原默认加载逻辑
+  if (currentView === 'tokenhub') {
+    loadTokenHubDashboard(false);
+  } else {
+    loadData(currentRange);
+    loadQuota();
+  }
 }
 
 // DOMContentLoaded → 初始化

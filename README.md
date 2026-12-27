@@ -1,6 +1,12 @@
 # Qoder / TokenHub 积分用量浏览器插件
 
-一个 Chrome 浏览器插件，用于查看 [Qoder](https://qoder.com) 与 [TokenHub](https://token-hub.alibaba-inc.com) 两个平台的积分用量明细。顶部可一键切换 Qoder / TokenHub 视图，两视图共用时间筛选与表格布局。
+一个 Chrome 浏览器插件，用于查看 [TokenHub](https://token-hub.alibaba-inc.com) 与 [Qoder](https://qoder.com) 的积分用量、每日剩余可用额度与可用模型。默认打开 **TokenHub 余量驾驶舱**，三个页签（`TokenHub | Qoder | 模型`）统一使用暖灰磨砂玻璃 UI。
+
+## 界面预览
+
+TokenHub 余量驾驶舱（真实使用截图：今日可再用、双层余量跑道、近7天趋势与模型占比；积分数值均四舍五入取整展示）：
+
+![TokenHub 余量驾驶舱](screenshots/tokenhub-cockpit.png)
 
 ## 功能
 
@@ -14,33 +20,29 @@
 - ✅ 区分 Charged（已计费）/ Not Charged（未计费）
 - 🎯 **本周期配额卡片**：已用 / 总量 / 剩余 / 使用率 + 进度条（使用率 ≥80% 转警示赭石色）
 - 🧮 **每日可用量规划**：基于每月 23 号 0 点重置规则 + 近 30 天日均用量，预估积分是否够用到重置日；并给出高/低倍率模型使用建议
-- 🔮 **今日剩余预估**：`todayRemaining = min(周期剩余, max(基础日额度, 日均×未来时段系数×安全系数) − 今日已用)`，其中未来时段系数来自近 30 天日内 24 小时消耗曲线（样本 <7 天降级为 0.5）；右上角大号显示「今日已用 / 预计还能用」积分对（今日已用中性黑，预估 <300 砖红 / 300-700 赭石 / ≥700 品牌绿；今日已用超今日预算 70%/100% 转赭石/砖红警示），文案行附剩余时段节奏与置信度
+- 🔮 **今日剩余预估**：`todayRemaining = min(周期剩余, max(基础日额度, 日均×未来时段系数×安全系数) − 今日已用)`，其中未来时段系数来自近 30 天日内 24 小时消耗曲线（样本 <7 天降级为 0.5）；右上角大号显示「今日已用 / 预计还能用」积分对（今日已用中性灰，预估 iOS 蓝，不足 / 超预算按柔和警示色提示），规划说明折叠为单行弱化展示
 - 🔐 **登录过期跳转**：登录态失效（401/403）时一键跳转 qoder.com/account/usage 重新登录
 
 ### TokenHub 视图
 
-- 🔀 顶部 `TokenHub | Qoder | 模型` 三 tab 一键切换（**默认 TokenHub 视图**），显示与交互与 Qoder 视图保持一致
-- 📊 按天聚合展示 TokenHub 积分用量：日期、模型类别、积分（consumeCredits 求和）、调用次数
+- 🔀 顶部 `TokenHub | Qoder | 模型` 胶囊分段切换（**默认 TokenHub 余量驾驶舱**），无白边暖灰磨砂质感，首屏 600×500 零滚动
+- 🎯 **今日可再用**：主数字直接给出今天还能安全使用的积分（`(周期剩余 + 今日已用) ÷ 到重置日含今天天数 − 今日已用`，避免今日用量被重复扣减），配 `充裕 / 偏紧 / 超支` 状态胶囊与「MM/DD 预计余」（重置日前预计结余，非自然月月底）；计算过程收在 `ⓘ` 浮层
+- 🛤️ **双层余量跑道**：今日已用 / 今日安全份额、本周期已用 / 总额两条比例跑道，周期跑道刻度为**含今天的已过日历天数 / 周期总天数**（如 12/23 开始、12/27 为 `5/31≈16%`）；所有积分统一四舍五入取整、千分位展示（悬停提示同步取整），占比保留最多 1 位小数
+- 📊 **历史节奏趋势**：默认「近7天」胶囊切换（`近7天 / 近14天 / 本周期` 本地即时切换零额外请求），柱状图柱顶与悬停积分均取整展示 + 日均参考虚线；点击柱形就地展开当日 Top 模型积分/占比/调用明细，支持按模型筛选与底部模型占比排行
 - 🏷️ **模型名称映射**：明细的 modeCode 通过额度接口 `productivity.modes` 映射为具体模型名（如 "Deepseek-v4.1-flash-1017"、"旗舰（Ultra）"），未命中回退 appName（如 "Codex"）
-- 📅 时间筛选（今天/昨天/近7天/近30天）复用现有交互，按 chargedAt 本地过滤
-- ⚡ **按时间范围按需加载**：「今天」「昨天」通过明细接口 `date` 参数只拉当天明细（单次请求、数据量小，无 50 页截断）；「近7天」「近30天」拉周期全量一次覆盖多天；会话缓存按时间范围分 key，切换零请求
-- 📈 汇总统计：总积分、总调用、日均积分、日均调用（TokenHub 无花费字段，花费列与花费汇总项自动隐藏）
-- 🎯 **本周期配额卡片**：已用 / 总量 / 剩余 / 使用率 + 进度条（使用率 ≥80% 转警示赭石色），数据取额度接口 `productivity` 的 used/total/remaining/percent
-- 🧮 **每日可用量规划**：基于额度接口 `cycle`（每月 23 号重置，优先取 dateTo 周期截止日）+ 近 30 天日均用量预估积分是否够用到重置日
-- 🔮 **今日剩余预估**：与 Qoder 视图同款算法（数值保留 1 位小数），右上角大号显示「今日已用 / 预计还能用」积分对，文案行附剩余时段节奏与置信度
-- 🗂️ **周期用量汇总**：dayTotals 汇总（周期总积分 / 总调用 / 活跃天数 / 单日峰值）展示在配额卡片下方；时间筛选为「今天」时整行隐藏（周期统计对单日无意义）
-- 🤖 **可用模型视图**（第三个 tab）：展示额度接口 `productivity.modes` 返回的可用模型，按名称关键词自动分组（档位 / DeepSeek / Qwen / GLM / Kimi / MiniMax / 其他，未命中归「其他」），分组双列网格布局；每组默认收起显示前 5 个，点击「展开全部 N 个」展开（滚动容器限高）；图标加载失败自动换首字母占位块；配额数据未加载时自动触发请求，登录过期可一键跳转 TokenHub 登录页
-- 🔐 **失败登录跳转**：接口请求失败（不区分登录过期 401/403 还是网络错误）时显示「登录」按钮，一键跳转 token-hub.alibaba-inc.com/bridge/usage/credits 重新登录
+- 📈 **真实数据口径**：一次周期全量拉取（`date: null`）后本地过滤近7天/近14天/本周期；本周期不足 7 天时只展示已过去的真实日期，不伪造周期外 0；日均按本周期已过去的近 7 天日历日计算（含周期内零消耗日）
+- 🤖 **可用模型视图**（第三个 tab）：展示额度接口 `productivity.modes` 返回的可用模型，按名称关键词自动分组（档位 / DeepSeek / Qwen / GLM / Kimi / MiniMax / 其他，未命中归「其他」），磨砂玻璃双列分组面板；每组默认收起显示前 5 个，点击 iOS 蓝胶囊按钮「展开全部 N 个」展开并在模型面板内整体滚动；图标带浅灰半透明圆角底座，加载失败自动换首字母占位块；加载/空态/错误均在磨砂面板内展示，错误可重试或跳转 TokenHub 登录页
+- 🔐 **错误与登录恢复**：首次加载失败在磨砂面板内提供「重试 / 登录」；若刷新时登录失效（401/403），保留上次成功数据并内联提示「登录态已失效，显示缓存数据」，「重新登录」一键跳转 TokenHub credits 页
 
 ## UI 配色
 
-**极简黑白 + 品牌色点缀（方案 B）**：
+**三视图统一玻璃体系**（TokenHub / Qoder / 模型同一套视觉语言，样式集中在 `unified-glass.css` 与 `tokenhub-cockpit.css`）：
 
-- 深炭黑标题栏（`#232323`）+ 纯白底，无大面积色块
-- 品牌色仅点缀关键元素：Qoder 绿 `#3a8a3d`（剩余量 / 进度条 / 选中按钮 / spinner / 重试按钮）、TokenHub 蓝 `#2563a8`（TokenHub 视图标题 / 剩余量 / 进度条 / 重试按钮）
-- 错误态按钮：重试（主操作，品牌色实心 + 循环箭头图标）与登录（次操作，白底灰描边 + 登录图标）横排并重，按视图品牌色自动切换
-- 警示色统一压暗：砖红 `#cc3d3d`（低日均可用 / 错误文案）、赭石 `#c87f1a`（中档日均可用 / 使用率 ≥80% 进度条）
-- 文字色基准：`#1a1a1a` / `#555` / `#9a9a9a` 三级灰
+- **顶栏统一**：三个视图共用暖灰雾面渐变背景与玻璃胶囊顶栏（`TokenHub | Qoder | 模型` iOS 分段控件、白色激活滑块软阴影），不再出现深炭黑 `#232323` 标题栏；`余 N 天 / 刷新` 仅在 TokenHub 视图显示
+- **面板与材质**：统一 `rgba(248,248,250,.54~.56)` 磨砂玻璃面块 + `backdrop-filter: blur(28px~32px) saturate(130%)` + 无白边 border + 柔和阴影（Qoder 配额卡/汇总/表格面板、模型双列分组面板、TokenHub 驾驶舱面板）
+- **主强调色统一 iOS 蓝 `#0A84FF`**：范围分段激活态、进度条、spinner、重试主按钮均为 iOS 蓝/蓝胶囊体系，不再使用 Qoder 绿大块按钮；登录次按钮统一浅灰半透明胶囊
+- **积分取整展示**：所有积分数值（TokenHub 主数字、跑道、柱顶、日明细、模型筛选、模型占比、公式浮层、tooltip，以及 Qoder 表格/汇总/配额/规划文案中的积分）均四舍五入为整数并加千分位，不显示积分小数；百分比保留 1 位小数，美元/人民币花费保留 2 位小数
+- 文字与警示：主文字 `#1D1D1F`、次级文字 `#555A64`，错误与缺口提示使用柔和警示红 `#C93400`
 - 设计存档：`配色方案预览.html` / `配色方案预览2.html`
 
 ## 安装
@@ -58,13 +60,11 @@
 ## 使用
 
 - 点击插件图标弹出独立面板
-- 顶部 `TokenHub | Qoder` tab 切换数据源视图（默认 TokenHub）
-- Qoder 视图：配额卡片显示当前周期（每月 23 号重置）的用量与余量，右上角大号显示「今日已用 / 剩余日均」积分对
-- TokenHub 视图：配额卡片显示当前周期配额（已用/总量/剩余/使用率 + 每日可用规划），右上角同样显示「今日已用 / 剩余日均」积分对，下方显示周期用量汇总（dayTotals）
-- 默认加载「今天」的数据，点击按钮切换时间范围
-- 表格按日期倒序排列，每天末尾显示小计
-- Qoder 视图汇总行显示总积分、总花费、日均积分、日均花费；TokenHub 视图显示总积分、总调用、日均积分、日均调用（今天/昨天单日面板隐藏日均行）
-- 请求失败时点击「登录」按钮按当前视图跳转对应平台重新登录（TokenHub/模型视图跳 credits 页）
+- 顶部玻璃胶囊 `TokenHub | Qoder | 模型` 切换三个页签（默认 TokenHub）
+- TokenHub 视图：默认「近7天」余量驾驶舱——上方「今日可再用」大数字 + 「MM/DD 预计余」（周期重置日前预计结余），中间今日/周期双层余量条（含今天时间进度刻度），下方近7天/近14天/本周期趋势柱与模型占比；点击柱子就地展开当日模型明细，「模型」按钮可按模型筛选
+- Qoder 视图：玻璃配额卡显示当前周期（每月 23 号重置）用量与余量、今日已用/预计可用，下方胶囊切换今天/昨天/近7天/近30天，磨砂表格按日期倒序展示明细与小计
+- 模型页签：磨砂双列分组展示可用模型，点击「展开全部」或「收起」切换浏览
+- 请求失败可按页面按钮「重试」或点击「登录」跳转对应平台重新登录（Qoder 跳 qoder.com 用量页，TokenHub/模型跳 TokenHub credits 页）
 
 ## 技术栈
 
@@ -91,9 +91,14 @@ qoder-credits-extension/
 ├── tokenhub-quota.js        # TokenHub 配额计算模块（周期重置日/每日可用规划/今日剩余预估/模型名映射）
 ├── tokenhub-aggregator.js   # TokenHub 数据聚合与时间过滤模块（含日内小时曲线 tokenhubAggregateHourly）
 ├── tokenhub-renderer.js     # TokenHub 渲染模块（表格+配额卡片+今日预估+dayTotals 汇总+模型视图渲染）
-├── verify-range-loading.js  # 按时间范围按需加载优化的 jsdom 验证脚本（node verify-range-loading.js）
+├── tokenhub-cockpit.js      # TokenHub 余量驾驶舱渲染（今日可再用、双层跑道、趋势柱、日明细、模型筛选与错误缓存态）
+├── tokenhub-cockpit.css     # TokenHub 余量驾驶舱样式（无白边磨砂材质、胶囊分段控件、600×500 布局）
+├── unified-glass.css        # 三视图统一玻璃顶栏 + Qoder/模型视图玻璃面板与控件样式
+├── verify-range-loading.js  # TokenHub 余量驾驶舱加载与交互的 jsdom 回归脚本（node verify-range-loading.js）
 ├── verify-tokenhub-bridge.js # TokenHub 同源页面桥接验证脚本（node verify-tokenhub-bridge.js）
-├── styles.css               # 样式（极简黑白 + 品牌色点缀，方案 B）
+├── verify-unified-glass-ui.js # 三视图积分取整、视图互斥与玻璃 DOM 结构 jsdom 回归脚本
+├── styles.css               # 基础布局与通用组件样式（三视图玻璃样式由 tokenhub-cockpit.css / unified-glass.css 覆盖）
+├── screenshots/             # README 预览截图
 ├── icons/                   # 图标
 │   ├── icon16.png
 │   ├── icon48.png
@@ -145,7 +150,8 @@ popup.js ──sendMessage──▶ background.js ──sendMessage──▶ Tok
 
 桥接页面选择规则：
 
-- 优先复用当前浏览器中已打开的 TokenHub 标签页（不关闭用户标签页），通过 `chrome.scripting.executeScript` 幂等注入 `tokenhub-content.js`
+- 优先复用当前浏览器中已打开的 TokenHub 标签页（不关闭用户标签页），通过 `chrome.scripting.executeScript` 注入 `tokenhub-content.js`；**不等 `tab.status === 'complete'`**（页面外部资源可能长时间 loading），直接注入并 `ping` 握手，未就绪每 200ms 重试（上限 5s）
+- 内容脚本重复注入时替换旧监听器避免多监听抢答；单次页面请求 8s 超时，桥接单次尝试 10s 超时或通信异常自动换标签重试一次（真正用户取消除外）
 - 没有可用 TokenHub 标签页时，自动创建一个 `active: false` 的临时标签页，并发请求共享，空闲 15 秒后自动关闭
 - 内容脚本仅响应本扩展请求，且严格限制两个 TokenHub 查询接口 URL、`POST` 方法与请求体大小
 
@@ -184,17 +190,17 @@ Content-Type: application/json
   - `used/total/remaining/percent` 渲染配额卡片（已用/总量/剩余/使用率 + 进度条）
   - `modes: [{ key, name, iconUrl }]` 提供 modeCode → 模型名映射（如 mode-7f5c… → "Deepseek-v4.1-flash-1017"），明细表格模型类别列优先显示映射名，未命中回退 appName
 - `data.exclusive`（专属额度分组）暂不展示
-- **会话级缓存（按时间范围分 key）**（popup 生命周期内）：usage 明细按时间范围各自缓存请求 Promise（today/yesterday → date 单日查询，7days/30days → 周期全量；5 分钟时效），切换时间范围与视图（TokenHub↔Qoder↔模型）命中缓存零网络请求、本地过滤即时渲染；quota 额度单独缓存（不分范围）；手动点「重试」或登录过期后强制刷新；重新打开 popup 全量刷新（storage 缓存兜底冷启动）
-- **预估数据链路**（dailyAvg30/hourCurve）：优先读 30days storage 缓存（当天有效，旧数据现场重算 hourCurve）；「今天」/「昨天」首开无缓存时预估降级显示「—」，后台异步拉取周期全量补全缓存（不阻塞首屏，下次打开恢复预估）；quota-summary 的周期剩余不受影响
-- 结合 `cycle`（优先 `dateTo` 周期截止日，回退 `startDay` 规则）与近 30 天日均用量计算每日可用规划
-- 401/403 或 `errorCode` 非 0 时走登录过期处理
+- **会话内快照与本地过滤**（popup 生命周期内）：TokenHub 驾驶舱首载并行拉取一次周期全量明细（`date: null`）与 `quota-summary`，缓存最近成功快照（额度会话缓存 5 分钟 TTL）；近7天 / 近14天 / 本周期及视图来回切换均本地即时渲染、零额外请求；点击顶部「刷新」或「重试」强制重拉并清空会话缓存；storage 大缓存写入遇配额满时自动清理旧版 TokenHub 缓存重试
+- **今日与重置日计算**：今日安全份额 = `(周期剩余 + 今日已用) ÷ 到周期截止日含今天天数`，今日可再用 = 份额 − 今日已用；「MM/DD 预计余」按本周期已过近 7 个日历日的实际日均（周期刚重置不足 7 天时按实际天数，悬停提示写明样本数）外推到周期截止日，非自然月月底
+- **周期时间进度**：`（今天 − dateFrom + 1）÷（dateTo − dateFrom + 1）`，含今天口径，刻度位置与悬停百分比一致
+- 401/403 或 `loginExpired` 时失效会话缓存；已有成功快照时保留缓存视图并提示重新登录
 
 ### 请求架构与竞态处理
 
 - Qoder 请求：popup 直接 fetch（正常工作，保持现状）
-- TokenHub 请求：popup → `chrome.runtime.sendMessage` → background service worker fetch（CORS 豁免）
+- TokenHub 请求：popup → `chrome.runtime.sendMessage` → background service worker 编排分页，底层 HTTP 通过 `tokenhub-bridge.js` 桥接到 TokenHub 同源标签页（页面内 fetch + `credentials: include`，不依赖扩展后台跨站 Cookie）
 - 错误对象跨 message channel 需序列化：background 返回 `{ok:false, error:{message, status}}`，popup 侧还原为带 `status` 的 Error
-- AbortSignal 无法跨 channel 传递：background 侧保留 15s 超时；popup 侧用「加载代数 generation」比对忽略过期响应——generation 只在 `loadTokenHubData` 入口（用户切换时间范围/视图）递增，配额规划等内部请求不影响主流程有效性判断；主流程 usage 结果以 Promise 形式传给配额规划复用，避免重复全量请求
+- AbortSignal 无法跨 channel 传递：background 侧保留 15s 单页超时，桥接层单次尝试 10s 超时自动换标签重试；popup 侧用「加载代数 generation」比对忽略过期响应——generation 只在 `loadTokenHubDashboard` 加载入口递增，切范围本地渲染不受在途请求干扰
 
 ## License
 

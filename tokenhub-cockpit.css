@@ -1,0 +1,454 @@
+/* ============================================================
+ * tokenhub-cockpit.css — TokenHub 余量驾驶舱（无白边磨砂质感）
+ * 仅在 body.view--tokenhub 下生效，不影响 Qoder / 模型视图
+ * ============================================================ */
+
+#tokenhubCockpit { display: none; }
+.th-header-meta { display: none; }
+
+body.view--tokenhub {
+  height: 500px;
+  max-height: 500px;
+  overflow: hidden;
+  color: #1D1D1F;
+  background:
+    radial-gradient(95% 70% at 12% 6%, rgba(245,230,212,.50) 0%, rgba(245,230,212,0) 62%),
+    radial-gradient(90% 70% at 92% 88%, rgba(205,210,218,.45) 0%, rgba(205,210,218,0) 64%),
+    linear-gradient(145deg, #ECE9E4 0%, #E5E2DD 52%, #E8E5E0 100%);
+}
+
+/* 顶栏：胶囊玻璃工具条，左为视图切换，右为剩余天数与刷新 */
+body.view--tokenhub > .header {
+  position: relative;
+  z-index: 30;
+  flex: 0 0 38px;
+  height: 38px;
+  margin: 6px 10px 0;
+  padding: 0 8px 0 10px;
+  gap: 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(248,248,250,.48);
+  color: #1D1D1F;
+  -webkit-backdrop-filter: blur(28px) saturate(135%);
+  backdrop-filter: blur(28px) saturate(135%);
+  box-shadow: 0 4px 16px rgba(46,43,40,.065);
+}
+body.view--tokenhub > .header .header__title { display: none; }
+body.view--tokenhub > .header .view-tabs {
+  margin-left: 0;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(118,118,128,.12);
+}
+body.view--tokenhub > .header .view-tabs__divider { display: none; }
+body.view--tokenhub > .header .view-tab {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #555A64;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 28px;
+  box-shadow: none;
+  transition: background-color .18s ease, color .18s ease, box-shadow .18s ease;
+}
+body.view--tokenhub > .header .view-tab:hover { background: rgba(255,255,255,.36); color: #1D1D1F; }
+body.view--tokenhub > .header .view-tab.view-tab--active {
+  background: rgba(255,255,255,.96);
+  color: #1D1D1F;
+  font-weight: 650;
+  box-shadow: 0 2px 6px rgba(0,0,0,.11);
+}
+body.view--tokenhub .th-header-meta {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.th-reset-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(118,118,128,.09);
+  color: #3A3D44;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.th-reset-chip b { font-family: var(--th-mono, ui-monospace, "SF Mono", Menlo, monospace); color: #1D1D1F; }
+.th-refresh-btn {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(118,118,128,.08);
+  color: #555A64;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color .18s ease;
+}
+.th-refresh-btn:hover { background: rgba(118,118,128,.15); color: #0A84FF; }
+.th-refresh-btn svg { width: 14px; height: 14px; }
+.th-refresh-btn.is-loading svg { animation: thSpin .7s linear infinite; }
+@keyframes thSpin { to { transform: rotate(360deg); } }
+
+/* 原有 TokenHub 卡片、范围栏、汇总与表格只在新驾驶舱下隐藏 */
+body.view--tokenhub > .quota-card,
+body.view--tokenhub > .range-bar,
+body.view--tokenhub > .summary-bar,
+body.view--tokenhub > .content { display: none !important; }
+
+body.view--tokenhub > #tokenhubCockpit {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  position: relative;
+  z-index: 2;
+  margin-top: 8px;
+}
+
+#tokenhubCockpit {
+  --ink: #1D1D1F;
+  --ink2: #2E3036;
+  --muted: #555A64;
+  --m1: #0A84FF;
+  --m2: #36B6C9;
+  --m3: #6B8FE8;
+  --m4: #B8C0CC;
+  --status: #22A45D;
+  --bar-h: 82px;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+}
+#tokenhubCockpit [hidden] { display: none !important; }
+#tokenhubCockpit button { font-family: inherit; }
+#tokenhubCockpit button:focus-visible {
+  outline: 2px solid rgba(10,132,255,.65);
+  outline-offset: 2px;
+}
+#tokenhubCockpit .thck-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+#tokenhubCockpit .thck-scroll::-webkit-scrollbar { display: none; }
+
+/* 材质：无边框奶灰磨砂 + 柔和阴影 */
+#tokenhubCockpit .hero,
+#tokenhubCockpit .trend,
+#tokenhubCockpit .rank,
+#tokenhubCockpit .formula,
+#tokenhubCockpit .menu,
+#tokenhubCockpit .daydetail,
+#tokenhubCockpit .authbar,
+#tokenhubCockpit .thck-state {
+  border: 0;
+  background: rgba(248,248,250,.56);
+  -webkit-backdrop-filter: blur(32px) saturate(130%);
+  backdrop-filter: blur(32px) saturate(130%);
+  box-shadow: 0 10px 26px rgba(46,43,40,.075);
+}
+
+#tokenhubCockpit .authbar {
+  flex: 0 0 auto;
+  margin: 0 10px 7px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #7C3D00;
+  background: rgba(255,239,214,.86);
+  box-shadow: 0 4px 14px rgba(90,60,20,.07);
+}
+#tokenhubCockpit .authbar__spacer { flex: 1; }
+#tokenhubCockpit .authbar button {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: #0A84FF;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#tokenhubCockpit .thck-state {
+  margin: 12px 10px;
+  min-height: 190px;
+  border-radius: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+#tokenhubCockpit .thck-error-text { font-size: 12.5px; line-height: 1.5; color: #3A3D44; }
+#tokenhubCockpit .thck-actions { display: flex; gap: 8px; }
+#tokenhubCockpit .thck-btn-primary,
+#tokenhubCockpit .thck-btn-secondary {
+  height: 30px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#tokenhubCockpit .thck-btn-primary { background: #0A84FF; color: #fff; }
+#tokenhubCockpit .thck-btn-secondary { background: rgba(118,118,128,.14); color: #1D1D1F; }
+
+/* 主玻璃余量区 */
+#tokenhubCockpit .hero {
+  position: relative; z-index: 26;
+  margin: 0 10px;
+  padding: 8px 14px 11px;
+  border-radius: 22px;
+}
+#tokenhubCockpit .hero__eyebrow-row { display: flex; align-items: center; justify-content: space-between; height: 23px; }
+#tokenhubCockpit .hero__eyebrow { display: flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: #454B55; }
+#tokenhubCockpit .iconbtn {
+  width: 28px; height: 28px;
+  border: 0; border-radius: 50%;
+  background: transparent; color: #6A707B;
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer;
+}
+#tokenhubCockpit .iconbtn:hover { background: rgba(118,118,128,.12); color: #1D1D1F; }
+#tokenhubCockpit .iconbtn svg { width: 13px; height: 13px; }
+#tokenhubCockpit .hero__main { display: flex; align-items: center; gap: 12px; min-height: 64px; margin-top: 1px; }
+#tokenhubCockpit .hero__figure { display: flex; align-items: baseline; gap: 5px; flex: none; }
+#tokenhubCockpit .hero__num {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+  font-size: 62px; font-weight: 700; line-height: .98; letter-spacing: -.05em;
+  color: #1D1D1F; font-variant-numeric: tabular-nums;
+}
+#tokenhubCockpit[data-tone="tight"] .hero__num { color: #9A4B00; }
+#tokenhubCockpit[data-tone="over"] .hero__num { color: #B42318; }
+#tokenhubCockpit .hero__unit { font-size: 12.5px; color: #555A64; }
+#tokenhubCockpit .pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 24px; padding: 0 9px; margin-left: 5px; align-self: center;
+  border-radius: 999px; background: rgba(52,199,89,.15); color: #146433;
+  font-size: 11.5px; font-weight: 650;
+}
+#tokenhubCockpit .pill i { width: 6px; height: 6px; border-radius: 50%; background: #22A45D; }
+#tokenhubCockpit[data-tone="tight"] .pill { background: rgba(255,159,10,.17); color: #8A4700; }
+#tokenhubCockpit[data-tone="tight"] .pill i { background: #E68600; }
+#tokenhubCockpit[data-tone="over"] .pill { background: rgba(255,59,48,.15); color: #A32016; }
+#tokenhubCockpit[data-tone="over"] .pill i { background: #E0342B; }
+#tokenhubCockpit .hero__verdict { margin-left: auto; display: flex; align-items: center; text-align: right; min-width: 0; }
+#tokenhubCockpit .verdict__line { font-size: 13px; color: #3A3D44; font-weight: 500; white-space: nowrap; }
+#tokenhubCockpit .verdict__line b {
+  font-family: var(--mono); font-size: 18px; font-weight: 700; margin-left: 3px; color: #1D1D1F; font-variant-numeric: tabular-nums;
+}
+#tokenhubCockpit[data-tone="tight"] .verdict__line b { color: #9A4B00; }
+#tokenhubCockpit[data-tone="over"] .verdict__line b { color: #B42318; }
+
+#tokenhubCockpit .runways { margin-top: 9px; display: flex; flex-direction: column; gap: 11px; }
+#tokenhubCockpit .runway { display: grid; grid-template-columns: 40px 1fr 160px; align-items: center; gap: 10px; height: 12px; }
+#tokenhubCockpit .runway__label { font-size: 11px; color: #555A64; white-space: nowrap; }
+#tokenhubCockpit .runway__track { position: relative; height: 8px; border-radius: 999px; background: rgba(110,112,120,.13); }
+#tokenhubCockpit .runway__fill {
+  position: absolute; left: 0; top: 0; bottom: 0; min-width: 3px;
+  border-radius: 999px; background: #0A84FF;
+  transition: width .22s ease;
+}
+#tokenhubCockpit[data-tone="tight"] .runway__fill { background: #FF9F0A; }
+#tokenhubCockpit[data-tone="over"] .runway__fill { background: #FF3B30; }
+#tokenhubCockpit .runway__timemark {
+  position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 999px;
+  background: rgba(60,60,67,.62); transform: translateX(-1px);
+}
+#tokenhubCockpit .runway__val {
+  font-family: var(--mono); font-size: 12px; color: #1D1D1F; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+#tokenhubCockpit .runway__val .dim { color: #6A707B; font-weight: 400; margin: 0 2px; }
+
+#tokenhubCockpit .formula {
+  position: absolute; left: 12px; top: 34px; z-index: 60; width: 366px;
+  background: rgba(248,248,250,.95); border-radius: 16px;
+  box-shadow: 0 16px 38px rgba(46,43,40,.16); padding: 11px 13px;
+  font-size: 11.5px; line-height: 1.6; color: #3A3D44;
+}
+#tokenhubCockpit .formula__title { font-size: 12px; font-weight: 650; color: #1D1D1F; margin-bottom: 3px; }
+#tokenhubCockpit .formula__row b { font-family: var(--mono); color: #1D1D1F; }
+#tokenhubCockpit .formula__step { color: #0A84FF; margin-right: 3px; }
+#tokenhubCockpit .formula__note { margin-top: 5px; padding-top: 5px; border-top: 1px solid rgba(60,60,67,.09); color: #555A64; font-size: 11px; }
+
+/* 趋势区 */
+#tokenhubCockpit .trend {
+  position: relative; z-index: 24; margin: 9px 10px 0; border-radius: 20px;
+  background: rgba(248,248,250,.46); padding-bottom: 5px;
+}
+#tokenhubCockpit .trend__head {
+  position: sticky; top: 0; z-index: 20; height: 40px;
+  display: flex; align-items: center; gap: 8px; padding: 0 11px;
+  border-radius: 20px 20px 0 0;
+  background: rgba(248,248,250,.62);
+  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+}
+#tokenhubCockpit .seg--range { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: rgba(118,118,128,.12); }
+#tokenhubCockpit .seg--range button {
+  height: 28px; padding: 0 12px; border: 0; border-radius: 999px;
+  background: transparent; color: #555A64; font-size: 12px; line-height: 28px; cursor: pointer; white-space: nowrap;
+}
+#tokenhubCockpit .seg--range button.is-on {
+  background: rgba(255,255,255,.96); color: #1D1D1F; font-weight: 650; box-shadow: 0 2px 6px rgba(0,0,0,.11);
+}
+#tokenhubCockpit .thck-incomplete { color: #B45309; display: inline-flex; align-items: center; }
+#tokenhubCockpit .filterbtn {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 4px;
+  height: 28px; max-width: 172px; padding: 0 10px; border: 0; border-radius: 999px;
+  background: rgba(118,118,128,.10); color: #3A3D44; font-size: 11.5px; cursor: pointer;
+}
+#tokenhubCockpit .filterbtn:hover { background: rgba(118,118,128,.16); }
+#tokenhubCockpit .filterbtn svg { width: 10px; height: 10px; flex: none; }
+#tokenhubCockpit .filterbtn .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tokenhubCockpit .filterbtn.is-active { background: rgba(10,132,255,.14); color: #0071EB; }
+
+#tokenhubCockpit .menu {
+  position: absolute; right: 10px; top: 37px; z-index: 55; width: 250px; max-height: 236px; overflow: auto;
+  background: rgba(248,248,250,.96); border-radius: 16px; padding: 5px;
+  box-shadow: 0 16px 38px rgba(46,43,40,.16); font-size: 12px;
+  overscroll-behavior: contain;
+}
+#tokenhubCockpit .menu.is-scrollable { scrollbar-width: thin; scrollbar-color: rgba(100,105,115,.45) transparent; }
+#tokenhubCockpit .menu.is-scrollable::-webkit-scrollbar { width: 6px; display: block; }
+#tokenhubCockpit .menu.is-scrollable::-webkit-scrollbar-thumb { background: rgba(100,105,115,.42); border-radius: 999px; }
+#tokenhubCockpit .menu.is-scrollable::-webkit-scrollbar-track { background: transparent; }
+#tokenhubCockpit .menu__head { padding: 4px 8px; font-size: 11px; color: #555A64; }
+#tokenhubCockpit .menu__item {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px;
+  height: 29px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: #2E3036;
+  font-size: 11.5px; cursor: pointer; text-align: left;
+}
+#tokenhubCockpit .menu__item:hover { background: rgba(10,132,255,.08); }
+#tokenhubCockpit .menu__item.is-on { background: rgba(10,132,255,.13); color: #0071EB; font-weight: 600; }
+#tokenhubCockpit .menu__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tokenhubCockpit .menu__val { font-family: var(--mono); font-size: 11px; color: #555A64; flex: none; }
+
+#tokenhubCockpit .chart { padding: 5px 12px 0; position: relative; }
+#tokenhubCockpit .chart__grid { display: flex; gap: 6px; height: 102px; margin-bottom: 20px; }
+#tokenhubCockpit .chart__y { width: 28px; flex: none; position: relative; font-family: var(--mono); font-size: 11px; color: #555A64; }
+#tokenhubCockpit .chart__y span { position: absolute; right: 2px; line-height: 1; }
+#tokenhubCockpit .chart__ymax { bottom: calc(var(--bar-h) - 5px); }
+#tokenhubCockpit .chart__yzero { bottom: 0; }
+#tokenhubCockpit .chart__plot { flex: 1; position: relative; height: 102px; min-width: 0; border-bottom: 1px solid rgba(60,60,67,.13); }
+#tokenhubCockpit .chart__plot::before { content: ""; position: absolute; left: 0; right: 0; bottom: var(--bar-h); border-top: 1px dashed rgba(60,60,67,.07); }
+#tokenhubCockpit .bars { position: absolute; inset: 0; z-index: 1; display: flex; align-items: flex-end; gap: var(--gap, 14px); }
+#tokenhubCockpit .bar {
+  position: relative; flex: 1 1 0; min-width: 0; height: 100%;
+  display: flex; align-items: flex-end; justify-content: center;
+  background: none; border: 0; padding: 0; cursor: pointer;
+}
+#tokenhubCockpit .bar__fill {
+  position: relative; width: var(--bw, 36px); height: var(--h, 4px); min-height: 4px;
+  border-radius: 999px; background: rgba(10,132,255,.28);
+  transition: height .2s ease, background-color .18s ease, box-shadow .18s ease;
+}
+#tokenhubCockpit .bar.is-zero .bar__fill { background: rgba(118,118,128,.15); min-height: 3px; height: 3px; }
+#tokenhubCockpit .bar:hover .bar__fill { background: rgba(10,132,255,.44); }
+#tokenhubCockpit .bar.is-peak .bar__fill { background: rgba(10,132,255,.62); }
+#tokenhubCockpit .bar.is-today .bar__fill { background: #0A84FF; }
+#tokenhubCockpit[data-tone="tight"] .bar.is-today .bar__fill { background: #FF9F0A; }
+#tokenhubCockpit[data-tone="over"] .bar.is-today .bar__fill { background: #FF3B30; }
+#tokenhubCockpit .bar.is-selected .bar__fill { box-shadow: 0 0 0 2px rgba(10,132,255,.34); }
+#tokenhubCockpit .bar:focus-visible { outline: none; }
+#tokenhubCockpit .bar:focus-visible .bar__fill { box-shadow: 0 0 0 2px rgba(10,132,255,.45); }
+#tokenhubCockpit .bar__val {
+  position: absolute; bottom: calc(var(--h, 4px) + 4px); left: 50%; transform: translateX(-50%);
+  font-family: var(--mono); font-size: 11px; line-height: 1.2; color: #555A64; white-space: nowrap; pointer-events: none;
+}
+#tokenhubCockpit .bar.is-peak .bar__val { color: #2E3036; font-weight: 650; }
+#tokenhubCockpit .bar.is-today .bar__val { color: #007AFF; font-weight: 650; }
+#tokenhubCockpit[data-tone="tight"] .bar.is-today .bar__val { color: #8A4700; }
+#tokenhubCockpit[data-tone="over"] .bar.is-today .bar__val { color: #B42318; }
+#tokenhubCockpit .bar__val.is-hidden { display: none; }
+#tokenhubCockpit .bar__x {
+  position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%);
+  font-family: var(--mono); font-size: 11px; color: #555A64; white-space: nowrap; pointer-events: none;
+}
+#tokenhubCockpit .bar.is-today .bar__x { color: #007AFF; font-weight: 700; }
+#tokenhubCockpit .bar__x.is-hidden { visibility: hidden; }
+#tokenhubCockpit .avgline {
+  position: absolute; left: 0; right: 0; bottom: var(--avg-y, 30px); z-index: 2;
+  border-top: 1.5px dashed rgba(10,132,255,.62); pointer-events: auto;
+  transition: bottom .2s ease;
+}
+#tokenhubCockpit .avgline__label {
+  position: absolute; right: 0; bottom: 2px; padding: 1px 6px;
+  font-family: var(--mono); font-size: 11px; line-height: 1.3;
+  background: rgba(237,235,231,.92); color: #0071EB; border-radius: 999px; white-space: nowrap;
+}
+#tokenhubCockpit .resetmark { width: 44px; flex: none; position: relative; border-left: 1.5px dashed rgba(60,60,67,.18); }
+#tokenhubCockpit .resetmark span { position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%); font-family: var(--mono); font-size: 11px; color: #555A64; white-space: nowrap; }
+
+#tokenhubCockpit .daydetail {
+  margin: 2px 10px 4px; padding: 7px 11px 8px; border-radius: 14px;
+  background: rgba(235,234,232,.68); box-shadow: none; animation: thDdIn .18s ease;
+}
+@keyframes thDdIn { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+#tokenhubCockpit .dd__head { display: flex; align-items: center; gap: 7px; }
+#tokenhubCockpit .dd__date { font-size: 12px; font-weight: 650; color: #1D1D1F; white-space: nowrap; }
+#tokenhubCockpit .dd__sum { margin-left: auto; font-family: var(--mono); font-size: 11px; color: #555A64; white-space: nowrap; }
+#tokenhubCockpit .dd__sum b { color: #1D1D1F; }
+#tokenhubCockpit .dd__close { height: 28px; width: 28px; margin: -4px -3px -4px 0; border: 0; border-radius: 50%; background: transparent; color: #555A64; font-size: 17px; cursor: pointer; }
+#tokenhubCockpit .dd__close:hover { background: rgba(118,118,128,.12); }
+#tokenhubCockpit .dd__bar { display: flex; gap: 2px; height: 6px; margin: 6px 0 7px; border-radius: 999px; overflow: hidden; background: rgba(118,118,128,.12); }
+#tokenhubCockpit .dd__seg { height: 100%; }
+#tokenhubCockpit .dd__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px 10px; }
+#tokenhubCockpit .dd-m { min-width: 0; }
+#tokenhubCockpit .dd-m__name { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #555A64; white-space: nowrap; overflow: hidden; }
+#tokenhubCockpit .dd-m__name i { width: 6px; height: 6px; border-radius: 2px; flex: none; }
+#tokenhubCockpit .dd-m__name span { overflow: hidden; text-overflow: ellipsis; }
+#tokenhubCockpit .dd-m__val { font-family: var(--mono); font-size: 11px; color: #1D1D1F; white-space: nowrap; }
+#tokenhubCockpit .dd-m__val span { font-family: inherit; color: #555A64; margin-left: 3px; font-size: 11px; }
+#tokenhubCockpit .dd__rest { grid-column: 1 / -1; font-size: 11px; color: #555A64; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+#tokenhubCockpit .rank {
+  margin: 8px 10px 4px; padding: 6px 12px 7px; border-radius: 16px;
+  background: rgba(248,248,250,.48); box-shadow: 0 6px 20px rgba(46,43,40,.06);
+}
+#tokenhubCockpit .rank__head { display: flex; align-items: baseline; gap: 8px; }
+#tokenhubCockpit .rank__title { font-size: 11.5px; font-weight: 650; color: #1D1D1F; }
+#tokenhubCockpit .rank__bar { display: flex; gap: 2px; height: 7px; margin: 6px 0; border-radius: 999px; overflow: hidden; background: rgba(118,118,128,.12); }
+#tokenhubCockpit .rank__seg { height: 100%; border-radius: 999px; transition: width .2s ease; }
+#tokenhubCockpit .rank__legend { display: grid; grid-template-columns: 1.5fr 1.05fr 1fr .72fr; gap: 8px; }
+#tokenhubCockpit .lg { min-width: 0; }
+#tokenhubCockpit .lg__name { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #555A64; white-space: nowrap; overflow: hidden; }
+#tokenhubCockpit .lg__name i { width: 6px; height: 6px; border-radius: 2px; flex: none; }
+#tokenhubCockpit .lg__name span { overflow: hidden; text-overflow: ellipsis; }
+#tokenhubCockpit .lg__val { margin-top: 1px; font-family: var(--mono); font-size: 11px; color: #1D1D1F; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#tokenhubCockpit .lg__val span { color: #555A64; margin-left: 4px; font-size: 11px; }
+#tokenhubCockpit .lg.is-focus .lg__name span { color: #1D1D1F; font-weight: 650; }
+#tokenhubCockpit .lg.is-dim { opacity: .5; }
+#tokenhubCockpit .rank__empty { font-size: 11px; color: #555A64; padding: 4px 0; }
+
+#tokenhubCockpit .tooltip {
+  position: fixed; z-index: 100; pointer-events: none;
+  background: rgba(29,29,31,.92); color: #fff; border-radius: 11px;
+  padding: 6px 9px; font-size: 11px; line-height: 1.5; max-width: 270px;
+  white-space: nowrap; box-shadow: 0 8px 22px rgba(20,20,25,.22);
+}
+#tokenhubCockpit .tooltip b { font-family: var(--mono); }
+#tokenhubCockpit .tooltip .t-dim { color: #D1D5DB; }
+
+@media (prefers-reduced-motion: reduce) {
+  #tokenhubCockpit *, body.view--tokenhub > .header * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

@@ -1,0 +1,441 @@
+/* ============================================================
+ * unified-glass.css — 三视图统一暖灰磨砂玻璃体系（Qoder / TokenHub / 模型）
+ * 在 styles.css 与 tokenhub-cockpit.css 之后加载；TokenHub 驾驶舱内部组件不动。
+ * ============================================================ */
+
+body.view--tokenhub,
+body.view--qoder,
+body.view--models {
+  height: 500px;
+  max-height: 500px;
+  overflow: hidden;
+  color: #1D1D1F;
+  background:
+    radial-gradient(95% 70% at 12% 6%, rgba(245,230,212,.50) 0%, rgba(245,230,212,0) 62%),
+    radial-gradient(90% 70% at 92% 88%, rgba(205,210,218,.45) 0%, rgba(205,210,218,0) 64%),
+    linear-gradient(145deg, #ECE9E4 0%, #E5E2DD 52%, #E8E5E0 100%);
+}
+
+/* 统一玻璃胶囊顶栏：三个视图同一材质、同一 iOS 分段控件 */
+body.view--tokenhub > .header,
+body.view--qoder > .header,
+body.view--models > .header {
+  position: relative;
+  z-index: 30;
+  flex: 0 0 38px;
+  height: 38px;
+  margin: 6px 10px 0;
+  padding: 0 8px 0 10px;
+  gap: 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(248,248,250,.48);
+  color: #1D1D1F;
+  -webkit-backdrop-filter: blur(28px) saturate(135%);
+  backdrop-filter: blur(28px) saturate(135%);
+  box-shadow: 0 4px 16px rgba(46,43,40,.065);
+}
+body.view--qoder > .header .header__title,
+body.view--models > .header .header__title { display: none; }
+body.view--qoder > .header .view-tabs,
+body.view--models > .header .view-tabs {
+  margin-left: 0;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(118,118,128,.12);
+}
+body.view--qoder > .header .view-tabs__divider,
+body.view--models > .header .view-tabs__divider { display: none; }
+body.view--qoder > .header .view-tab,
+body.view--models > .header .view-tab {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #555A64;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 28px;
+  box-shadow: none;
+}
+body.view--qoder > .header .view-tab:hover,
+body.view--models > .header .view-tab:hover {
+  background: rgba(255,255,255,.36);
+  color: #1D1D1F;
+}
+body.view--qoder > .header .view-tab.view-tab--active,
+body.view--qoder > .header .view-tab.view-tab--active:hover,
+body.view--models > .header .view-tab.view-tab--active,
+body.view--models > .header .view-tab.view-tab--active:hover {
+  background: rgba(255,255,255,.96);
+  color: #1D1D1F;
+  font-weight: 650;
+  box-shadow: 0 2px 6px rgba(0,0,0,.11);
+}
+body.view--qoder .th-header-meta,
+body.view--models .th-header-meta { display: none; }
+
+/* 非 TokenHub 视图不显示驾驶舱或多余旧卡片 */
+body.view--qoder > #tokenhubCockpit,
+body.view--models > #tokenhubCockpit,
+body.view--models > #quotaCard,
+body.view--models > #tokenhubCard { display: none !important; }
+body.view--qoder > #tokenhubCard { display: none !important; }
+
+/* ============================================================
+ * Qoder 视图：玻璃配额卡 + iOS 分段范围 + 玻璃汇总 + 玻璃表格
+ * ============================================================ */
+body.view--qoder > #quotaCard {
+  margin: 8px 10px 0;
+  padding: 10px 14px 10px;
+  border: 0;
+  border-radius: 18px;
+  background: rgba(248,248,250,.56);
+  -webkit-backdrop-filter: blur(30px) saturate(130%);
+  backdrop-filter: blur(30px) saturate(130%);
+  box-shadow: 0 8px 24px rgba(46,43,40,.07);
+}
+body.view--qoder .quota-card__title-row { margin-bottom: 6px; gap: 10px; }
+body.view--qoder .quota-card__title {
+  font-size: 12px;
+  font-weight: 650;
+  color: #454B55;
+  letter-spacing: 0;
+}
+body.view--qoder .quota-card__unit { font-size: 11px; color: #555A64; }
+body.view--qoder .quota-card__daily { gap: 5px; }
+body.view--qoder .quota-card__daily-label,
+body.view--qoder .quota-card__daily-unit { font-size: 11px; color: #555A64; }
+body.view--qoder .quota-card__daily strong { font-size: 22px; color: #1D1D1F; }
+body.view--qoder .quota-card__daily strong.quota-card__daily-today { font-size: 14px; color: #454B55; }
+body.view--qoder .quota-card__daily strong.quota-card__daily-today--orange { color: #B25000; }
+body.view--qoder .quota-card__daily strong.quota-card__daily-today--red { color: #C93400; }
+body.view--qoder .quota-card__daily--high strong:not(.quota-card__daily-today),
+body.view--qoder .quota-card__daily--mid strong:not(.quota-card__daily-today) { color: #0071EB; }
+body.view--qoder .quota-card__daily--low strong:not(.quota-card__daily-today) { color: #C93400; }
+body.view--qoder .quota-card__daily-slash { font-size: 14px; color: #8E8E93; }
+
+body.view--qoder .quota-card__stats { gap: 16px; margin-bottom: 7px; }
+body.view--qoder .quota-stat { font-size: 11.5px; gap: 5px; }
+body.view--qoder .quota-stat__label { color: #555A64; }
+body.view--qoder .quota-stat strong { font-size: 13px; color: #1D1D1F; }
+body.view--qoder .quota-stat strong.quota-stat__remaining { color: #0071EB; }
+body.view--qoder .quota-stat__divider { color: #C7C7CC; }
+body.view--qoder .quota-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(118,118,128,.14);
+}
+body.view--qoder .quota-progress__bar { background: #0A84FF; border-radius: 999px; }
+body.view--qoder .quota-progress__bar--warn { background: #FF9F0A; }
+body.view--qoder .quota-card__plan {
+  margin-top: 6px;
+  max-height: 17px;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 17px;
+  color: #555A64;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+body.view--qoder .quota-plan__value--high,
+body.view--qoder .quota-plan__value--mid { color: #0071EB; }
+body.view--qoder .quota-plan__value--low { color: #C93400; }
+
+/* 时间范围：与 TokenHub 一致的 iOS 胶囊分段控件 */
+body.view--qoder > .range-bar {
+  margin: 8px 10px 0;
+  padding: 2px;
+  gap: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(118,118,128,.12);
+}
+body.view--qoder .range-btn {
+  flex: 1;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #555A64;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 28px;
+  box-shadow: none;
+}
+body.view--qoder .range-btn:hover,
+body.view--qoder .range-btn--active:hover {
+  background: rgba(255,255,255,.42);
+  color: #1D1D1F;
+}
+body.view--qoder .range-btn--active,
+body.view--qoder .range-btn--active:hover {
+  background: rgba(255,255,255,.96);
+  color: #1D1D1F;
+  font-weight: 650;
+  box-shadow: 0 2px 6px rgba(0,0,0,.11);
+}
+body.view--qoder .range-btn:disabled { opacity: .6; cursor: default; }
+
+/* 汇总条融入玻璃面块 */
+body.view--qoder > .summary-bar {
+  margin: 8px 10px 0;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 0;
+  border-radius: 16px;
+  background: rgba(248,248,250,.54);
+  -webkit-backdrop-filter: blur(28px) saturate(130%);
+  backdrop-filter: blur(28px) saturate(130%);
+  box-shadow: 0 6px 20px rgba(46,43,40,.06);
+  gap: 6px;
+}
+body.view--qoder .summary-row { display: flex; gap: 12px; }
+body.view--qoder .summary-item {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 8px;
+  font-size: 11px;
+  color: #555A64;
+}
+body.view--qoder .summary-label { width: auto; text-align: left; color: #555A64; }
+body.view--qoder .summary-item strong { min-width: 0; font-size: 13px; color: #1D1D1F; }
+
+/* 表格与状态共用一张磨砂玻璃面板，内部滚动 */
+body.view--qoder > .content {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 8px 10px 10px;
+  border-radius: 18px;
+  background: rgba(248,248,250,.54);
+  -webkit-backdrop-filter: blur(28px) saturate(130%);
+  backdrop-filter: blur(28px) saturate(130%);
+  box-shadow: 0 8px 24px rgba(46,43,40,.07);
+  overflow: hidden;
+}
+body.view--qoder .content > .table-wrap {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  border-radius: 18px;
+}
+body.view--qoder .content::-webkit-scrollbar { width: 0; height: 0; }
+body.view--qoder .data-table { background: transparent; font-size: 12px; }
+body.view--qoder .data-table thead {
+  background: rgba(244,244,247,.94);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+}
+body.view--qoder .data-table th {
+  padding: 8px 8px;
+  color: #555A64;
+  background: transparent;
+  border-bottom: 1px solid rgba(60,60,67,.08);
+  font-size: 11px;
+  font-weight: 600;
+}
+body.view--qoder .data-table td {
+  padding: 6px 8px;
+  color: #1D1D1F;
+  border-bottom: 1px solid rgba(60,60,67,.06);
+}
+body.view--qoder .data-table tr:hover td,
+body.view--qoder .data-table tr:hover td .col-model {
+  background: rgba(118,118,128,.08);
+  color: #1D1D1F;
+}
+body.view--qoder .data-table .row-section,
+body.view--qoder .data-table .row-subtotal { background: transparent; }
+body.view--qoder .data-table .row-section td,
+body.view--qoder .data-table tr.row-section:hover td {
+  background: rgba(118,118,128,.04);
+  color: #555A64;
+  font-size: 11px;
+  border-bottom: 1px solid rgba(60,60,67,.06);
+}
+body.view--qoder .data-table .row-subtotal td,
+body.view--qoder .data-table tr.row-subtotal:hover td {
+  background: rgba(118,118,128,.09);
+  color: #1D1D1F;
+  border-top: 0;
+  border-bottom: 1px solid rgba(60,60,67,.08);
+}
+body.view--qoder .table-wrap::-webkit-scrollbar { width: 4px; height: 4px; }
+body.view--qoder .table-wrap::-webkit-scrollbar-thumb { background: rgba(118,118,128,.28); border-radius: 999px; }
+
+body.view--qoder .content > .state {
+  height: 100%;
+  min-height: 160px;
+  padding: 20px 16px;
+  gap: 6px;
+}
+body.view--qoder .state__text { font-size: 12px; color: #555A64; margin-top: 4px; }
+body.view--qoder .state--error .state__text { color: #C93400; }
+body.view--qoder .spinner,
+body.view--models .spinner {
+  width: 22px;
+  height: 22px;
+  border: 2.5px solid rgba(10,132,255,.18);
+  border-top-color: #0A84FF;
+}
+
+/* 统一蓝主灰次胶囊按钮（Qoder 与模型视图共用） */
+body.view--qoder .btn-retry,
+body.view--models .btn-retry {
+  height: 32px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: #0071EB;
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 600;
+}
+body.view--qoder .btn-retry:hover,
+body.view--models .btn-retry:hover { background: #0062CC; border-color: transparent; }
+
+/* 实心主按钮使用同系深蓝 #0071EB 保证白字对比度 ≥ 4.5:1；进度条/选中滑块/图标仍为 #0A84FF */
+#tokenhubCockpit .thck-btn-primary { background: #0071EB; }
+#tokenhubCockpit .thck-btn-primary:hover { background: #0062CC; }
+body.view--qoder .btn-login,
+body.view--models .btn-login {
+  height: 32px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(118,118,128,.14);
+  color: #1D1D1F;
+  font-size: 12px;
+  font-weight: 600;
+}
+body.view--qoder .btn-login:hover,
+body.view--models .btn-login:hover { background: rgba(118,118,128,.22); border-color: transparent; color: #1D1D1F; }
+body.view--qoder button:focus-visible,
+body.view--models button:focus-visible {
+  outline: 2px solid rgba(10,132,255,.65);
+  outline-offset: 2px;
+}
+
+/* ============================================================
+ * 模型视图：双列磨砂分组面板 + 图标底座 + 蓝字胶囊展开按钮
+ * ============================================================ */
+body.view--models > #modelView {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin: 0;
+  padding: 8px 10px 10px;
+}
+body.view--models > #modelView::-webkit-scrollbar { width: 4px; }
+body.view--models > #modelView::-webkit-scrollbar-thumb { background: rgba(118,118,128,.25); border-radius: 999px; }
+
+body.view--models .model-list--standalone { margin: 0; padding: 0; border-top: 0; }
+body.view--models .model-list__header {
+  margin: 2px 4px 10px;
+  padding: 0;
+}
+body.view--models .model-list--standalone .model-list__title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: #1D1D1F;
+  letter-spacing: 0;
+}
+body.view--models .model-list__count { color: #555A64; font-weight: 500; }
+body.view--models .model-list__toggle {
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 11px;
+  background: rgba(10,132,255,.12);
+  color: #0071EB;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+body.view--models .model-list__toggle:hover { background: rgba(10,132,255,.2); text-decoration: none; }
+body.view--models .model-list__toggle:focus-visible { outline: 2px solid rgba(10,132,255,.65); outline-offset: 2px; }
+
+body.view--models .model-list__items,
+body.view--models .model-list--standalone .model-list__items,
+body.view--models .model-list--standalone.model-list--expanded .model-list__items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+  max-height: none;
+  overflow: visible;
+}
+body.view--models .model-group {
+  min-width: 0;
+  padding: 10px 10px 8px;
+  border: 0;
+  border-radius: 16px;
+  background: rgba(248,248,250,.56);
+  -webkit-backdrop-filter: blur(28px) saturate(130%);
+  backdrop-filter: blur(28px) saturate(130%);
+  box-shadow: none;
+}
+body.view--models .model-group__title {
+  margin-bottom: 6px;
+  padding: 0 2px 6px;
+  border-bottom: 1px solid rgba(60,60,67,.07);
+  color: #555A64;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+body.view--models .model-group__items { display: flex; flex-direction: column; gap: 2px; }
+body.view--models .model-list__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 3px 6px;
+  border-radius: 10px;
+}
+body.view--models .model-list__item:hover { background: rgba(118,118,128,.09); }
+body.view--models .model-list__icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: rgba(118,118,128,.10);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+body.view--models .model-list__icon img { width: 18px; height: 18px; }
+body.view--models .model-list__icon-fallback {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  color: #555A64;
+  font-size: 11px;
+  font-weight: 650;
+}
+body.view--models .model-list__name { font-size: 12px; color: #1D1D1F; }
+
+body.view--models #modelView > .state {
+  min-height: 300px;
+  margin: 0;
+  padding: 28px 20px;
+  border-radius: 18px;
+  background: rgba(248,248,250,.56);
+  -webkit-backdrop-filter: blur(28px) saturate(130%);
+  backdrop-filter: blur(28px) saturate(130%);
+  box-shadow: 0 8px 24px rgba(46,43,40,.07);
+  gap: 8px;
+}
+body.view--models #modelView > .state .state__text { margin-top: 4px; font-size: 12px; color: #555A64; }
+body.view--models #modelView > .state--error .state__text { color: #C93400; }
+
+@media (prefers-reduced-motion: reduce) {
+  body.view--qoder *, body.view--models * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

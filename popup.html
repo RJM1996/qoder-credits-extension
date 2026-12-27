@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Qoder / TokenHub 积分用量</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="tokenhub-cockpit.css">
+  <link rel="stylesheet" href="unified-glass.css">
 </head>
 <body class="view--tokenhub">
   <!-- 标题栏（左侧标题 + 中间偏左视图切换 tab：TokenHub | Qoder | 模型，默认 TokenHub） -->
@@ -17,6 +19,14 @@
       <span class="view-tabs__divider" aria-hidden="true">|</span>
       <button class="view-tab" data-view="models" role="tab" aria-selected="false">模型</button>
     </nav>
+    <div class="th-header-meta" id="thHeaderMeta">
+      <span class="th-reset-chip" id="thResetChip" title="当前计费周期"><span id="thResetPrefix">余 </span><b id="thResetDays">—</b><span> 天</span></span>
+      <button type="button" class="th-refresh-btn" id="thRefreshBtn" aria-label="刷新 TokenHub 数据" title="刷新">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M13.3 8a5.3 5.3 0 1 1-1.55-3.75"/><path d="M13.4 2.7v2.8h-2.8"/>
+        </svg>
+      </button>
+    </div>
   </header>
 
   <!-- 配额卡片（当前周期使用量与余量 + 每日可用规划，置于 Tab 上方避免与明细混淆；默认视图为 TokenHub，故默认隐藏） -->
@@ -122,7 +132,102 @@
     </div>
   </section>
 
-  <!-- 可用模型视图（第三个 tab，独立于配额卡片；数据来自 quota-summary 的 productivity.modes） -->
+  <!-- TokenHub 余量驾驶舱（view--tokenhub 下显示；Qoder / 模型视图仍用原有布局） -->
+  <section class="thck" id="tokenhubCockpit" aria-label="TokenHub 积分余量与历史趋势">
+    <div class="authbar authbar--warn" data-role="authbar" role="status" aria-live="polite" hidden></div>
+    <div class="thck-scroll">
+      <div class="thck-state" data-role="loading" style="display:none;">
+        <div class="spinner"></div>
+        <p>加载中…</p>
+      </div>
+      <div class="thck-state" data-role="error" style="display:none;">
+        <p class="thck-error-text" data-role="errorText"></p>
+        <div class="thck-actions">
+          <button type="button" class="thck-btn-primary" data-role="retry">重试</button>
+          <button type="button" class="thck-btn-secondary" data-role="login">登录</button>
+        </div>
+      </div>
+
+      <div class="thck-dashboard" data-role="dashboard" style="display:none;">
+        <section class="hero" aria-label="今日安全余量与周期判断">
+          <div class="hero__eyebrow-row">
+            <div class="hero__eyebrow">
+              <span>今日可再用</span>
+              <button type="button" class="iconbtn ic" data-role="formulaBtn" aria-expanded="false" aria-label="今日安全额度怎么算">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6.2"/><path d="M8 7.3v3.7"/><circle cx="8" cy="4.85" r=".65" fill="currentColor" stroke="none"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="hero__main">
+            <div class="hero__figure" aria-live="polite">
+              <span class="hero__num" data-role="heroNum">—</span>
+              <span class="hero__unit">积分</span>
+              <span class="pill" data-role="pill"><i></i><span data-role="pillText">—</span></span>
+            </div>
+            <div class="hero__verdict"><div class="verdict__line" data-role="verdictLine"></div></div>
+          </div>
+          <div class="runways">
+            <div class="runway" data-role="runwayShare">
+              <span class="runway__label">今日</span>
+              <div class="runway__track" data-role="shareTrack" role="img" aria-label="今日已用与安全份额">
+                <i class="runway__fill" data-role="shareFill"></i>
+              </div>
+              <span class="runway__val" data-role="shareVal">—</span>
+            </div>
+            <div class="runway" data-role="runwayCycle">
+              <span class="runway__label">周期</span>
+              <div class="runway__track" data-role="cycleTrack" role="img" aria-label="本周期已用与总额">
+                <i class="runway__fill" data-role="cycleFill"></i>
+                <i class="runway__timemark" data-role="timeMark" title="周期时间进度"></i>
+              </div>
+              <span class="runway__val" data-role="cycleVal">—</span>
+            </div>
+          </div>
+          <div class="formula" data-role="formula" hidden></div>
+        </section>
+
+        <section class="trend" aria-label="历史用量趋势">
+          <div class="trend__head">
+            <div class="seg--range" data-role="rangeSeg" role="group" aria-label="时间范围">
+              <button type="button" data-th-range="7days" class="is-on" aria-pressed="true">近7天</button>
+              <button type="button" data-th-range="14days" aria-pressed="false">近14天</button>
+              <button type="button" data-th-range="cycle" aria-pressed="false">本周期</button>
+            </div>
+            <span class="thck-incomplete" data-role="incompleteTip" title="明细达到分页上限，模型构成可能不完整" hidden>
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11h.01"/></svg>
+            </span>
+            <button type="button" class="filterbtn" data-role="filterBtn" aria-haspopup="menu" aria-expanded="false" title="按模型筛选">
+              <span class="fname">模型</span>
+              <svg viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m1.5 1.5 3.5 3.5 3.5-3.5"/></svg>
+            </button>
+            <div class="menu" data-role="menu" role="menu" aria-label="按模型筛选" hidden></div>
+          </div>
+          <div class="chart">
+            <div class="chart__grid">
+              <div class="chart__y" aria-hidden="true"><span class="chart__ymax" data-role="yMax">—</span><span class="chart__yzero">0</span></div>
+              <div class="chart__plot">
+                <div class="avgline" data-role="avgLine" title="日均参考"><span class="avgline__label">日均</span></div>
+                <div class="bars" data-role="bars" role="group" aria-label="每日积分柱状图"></div>
+              </div>
+              <div class="resetmark" title="周期重置日"><span data-role="resetMark">—</span></div>
+            </div>
+          </div>
+          <div class="daydetail" data-role="dayDetail" hidden></div>
+        </section>
+
+        <section class="rank" aria-label="模型消耗占比">
+          <div class="rank__head"><span class="rank__title">模型占比</span></div>
+          <div class="rank__bar" data-role="rankBar"></div>
+          <div class="rank__legend" data-role="rankLegend"></div>
+        </section>
+      </div>
+    </div>
+    <div class="tooltip" data-role="tooltip" role="tooltip" hidden></div>
+  </section>
+
+  <!-- 可用模型视图（第三个 tab，独立磨砂玻璃面板；数据来自 quota-summary 的 productivity.modes） -->
   <section class="model-view" id="modelView" style="display:none;">
     <div class="model-list model-list--standalone" id="tokenhubModelList" style="display:none;">
       <div class="model-list__header">
@@ -139,6 +244,13 @@
     <div class="state state--error" id="modelErrorState" style="display:none;">
       <p class="state__text" id="modelErrorText">出错了</p>
       <div class="state__actions">
+        <button type="button" class="btn-retry" id="modelRetryBtn">
+          <svg class="btn-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>
+            <path d="M21 3v5h-5"/>
+          </svg>
+          <span>重试</span>
+        </button>
         <button class="btn-login" id="modelLoginBtn" style="display:none;">
           <!-- Lucide log-in（lucide-static v1.91.0，ISC 协议，官方 path 内联） -->
           <svg class="btn-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -241,6 +353,7 @@
   <script src="tokenhub-quota.js"></script>
   <script src="tokenhub-aggregator.js"></script>
   <script src="tokenhub-renderer.js"></script>
+  <script src="tokenhub-cockpit.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

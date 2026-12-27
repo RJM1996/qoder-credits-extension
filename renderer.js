@@ -168,6 +168,15 @@ function formatCredits(value) {
 }
 
 /**
+ * 将规划/预估说明文案中的积分数字四舍五入取整（不改动计算字段本身）
+ */
+function roundCreditsInPlanText(text) {
+  return String(text || '')
+    .replace(/日均 (\d+(?:\.\d+)?)/g, (_, n) => `日均 ${Math.round(Number(n))}`)
+    .replace(/(\d+(?:\.\d+)?)(?=\s*积分)/g, n => String(Math.round(Number(n))));
+}
+
+/**
  * 格式化折扣因子（保留4位小数）
  *
  * @param {number} value - 折扣因子
@@ -390,28 +399,30 @@ function renderQuotaCard(quotaSummary, plan, estimate) {
         ? 'quota-plan__value--high'
         : (plan.dailyAvailableLevel === 'mid' ? 'quota-plan__value--mid' : 'quota-plan__value--low');
       // 将文案中"剩余日均可用 X 积分"替换为加粗高亮版本
-      const highlighted = plan.message.replace(
+      const roundedPlanMessage = roundCreditsInPlanText(plan.message);
+      const highlighted = roundedPlanMessage.replace(
         /剩余日均可用 (\d+) 积分/,
         `剩余日均可用 <strong class="${levelClass}">$1</strong> 积分`
       );
-      let planHtml = highlighted === plan.message ? plan.message : highlighted;
+      let planHtml = highlighted === roundedPlanMessage ? roundedPlanMessage : highlighted;
 
       // 追加今日剩余预估行（置信度低时标注仅供参考）
       if (estimate && estimate.message) {
         const estLevelClass = estimate.level === 'high'
           ? 'quota-plan__value--high'
           : (estimate.level === 'mid' ? 'quota-plan__value--mid' : 'quota-plan__value--low');
-        const estHighlighted = estimate.message.replace(
+        const roundedEstMessage = roundCreditsInPlanText(estimate.message);
+        const estHighlighted = roundedEstMessage.replace(
           /今日预计还能用 ([\d.]+) 积分/,
           `今日预计还能用 <strong class="${estLevelClass}">$1</strong> 积分`
         );
-        planHtml += `<br>${estHighlighted === estimate.message ? estimate.message : estHighlighted}`;
+        planHtml += `<br>${estHighlighted === roundedEstMessage ? roundedEstMessage : estHighlighted}`;
       }
 
       dom.quotaPlan.innerHTML = planHtml;
     } else if (estimate && estimate.message) {
       // 无规划文案但有预估（理论上 plan 总是存在，防御性兜底）
-      dom.quotaPlan.textContent = estimate.message;
+      dom.quotaPlan.textContent = roundCreditsInPlanText(estimate.message);
     } else {
       dom.quotaPlan.textContent = '';
     }

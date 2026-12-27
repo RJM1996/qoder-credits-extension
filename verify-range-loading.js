@@ -1,15 +1,5 @@
 /**
- * verify-range-loading.js — TokenHub 按时间范围按需加载优化验证脚本
- *
- * 验证目标（jsdom 模拟 popup 环境 + mock chrome.runtime / fetch）：
- *   1. 打开插件默认「今天」tab：只发起当天范围请求（date=今天），不拉周期全量
- *   2. 切时间范围：各范围独立请求（today→date、7days/30days→全量），
- *      会话缓存按 range 分 key，切回已加载范围零请求
- *   3. 预估数据链路：30days storage 缓存命中时预估正常；未命中时预估降级
- *      （estimate 为 null，UI 显示「—」）且后台异步补全（prefetch 发起全量请求）
- *   4. 重试强制刷新：失效会话缓存重新请求
- *   5. 登录过期（401）：失效会话缓存
- *   6. 50 页截断：单日数据量小，today 请求 isComplete=true 无截断警告
+ * verify-range-loading.js — TokenHub 余量驾驶舱加载与交互回归验证
  *
  * 运行：node verify-range-loading.js
  */
@@ -19,8 +9,6 @@ const path = require('path');
 const { JSDOM } = require('jsdom');
 
 const DIR = __dirname;
-
-// ---------- 工具 ----------
 let passCount = 0;
 let failCount = 0;
 const failures = [];
@@ -37,83 +25,80 @@ function assert(cond, name) {
 }
 
 function sleep(ms) {
-  return new Promise(r => setTimeout(r, ms));
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function todayStr() {
+function dateStrOffset(daysOffset) {
   const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + daysOffset);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function yesterdayStr() {
-  const d = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const TODAY = dateStrOffset(0);
+const CYCLE_FROM = dateStrOffset(-20);
+const CYCLE_TO = dateStrOffset(10);
+
+const mockItems = [];
+const mockDayTotals = [];
+for (let i = -20; i <= 0; i++) {
+  const date = dateStrOffset(i);
+  const total = i === 0 ? 120.5 : (i % 4 === 0 ? 0 : 40 + ((i + 40) % 7) * 35);
+  if (total > 0) {
+    const c1 = Math.round(total * 0.6 * 10) / 10;
+    const c2 = Math.round((total - c1) * 10) / 10;
+    mockItems.push(
+      { chargedAt: `${date}T10:00:00+08:00`, consumeCredits: c1, modeCode: 'mode-a', appName: 'App', packCode: 'p1' },
+      { chargedAt: `${date}T14:00:00+08:00`, consumeCredits: c2, modeCode: 'mode-b', appName: 'App', packCode: 'p1' }
+    );
+    mockDayTotals.push({ date, credits: c1 + c2, rowCount: 2 });
+  } else {
+    mockDayTotals.push({ date, credits: 0, rowCount: 0 });
+  }
 }
 
-// ---------- 构造 jsdom 环境 ----------
 const html = fs.readFileSync(path.join(DIR, 'popup.html'), 'utf8');
 const dom = new JSDOM(html, {
   url: 'chrome-extension://abcdefg/popup.html',
   runScripts: 'outside-only',
   pretendToBeVisual: true
 });
-
 const { window } = dom;
 
-// ---------- mock chrome ----------
-// 请求日志：记录每次 background 消息（type + date）
 const messageLog = [];
-// storage mock（内存 Map）
 const storageMap = new Map();
+let failMode = null;
 
 window.chrome = {
   runtime: {
     lastError: null,
     sendMessage(message, callback) {
       messageLog.push({ ...message });
-      // 模拟 background 响应：按 type + date 返回数据
       setTimeout(() => {
+        if (failMode) {
+          callback({ ok: false, error: { message: failMode === 401 ? 'TokenHub 登录已过期' : '模拟服务异常', status: failMode } });
+          return;
+        }
         if (message.type === 'tokenhub-quota') {
           callback({
             ok: true,
             data: {
-              cycle: { dateFrom: '2026-12-23', dateTo: '2027-01-22', zoneId: 'Asia/Shanghai', startDay: 23 },
+              cycle: { dateFrom: CYCLE_FROM, dateTo: CYCLE_TO, zoneId: 'Asia/Shanghai', startDay: 23 },
               productivity: {
-                used: 1000, total: 5000, remaining: 4000, percent: 20,
-                modes: [{ key: 'mode-a', name: 'Model A' }]
+                used: 6000, total: 30000, remaining: 24000, percent: 20,
+                modes: [
+                  { key: 'mode-a', name: 'Model Alpha' },
+                  { key: 'mode-b', name: 'Model Beta' },
+                  { key: 'mode-c', name: 'Model Gamma' }
+                ]
               }
             }
           });
         } else if (message.type === 'tokenhub-usage') {
-          const date = message.date || null;
-          if (date) {
-            // 单日查询：只返回当天明细
-            callback({
-              ok: true,
-              data: {
-                items: [
-                  { chargedAt: `${date}T10:00:00+08:00`, consumeCredits: 5.5, modeCode: 'mode-a', appName: 'App', packCode: 'p1' },
-                  { chargedAt: `${date}T14:00:00+08:00`, consumeCredits: 3.2, modeCode: 'mode-a', appName: 'App', packCode: 'p1' }
-                ],
-                dayTotals: [{ date, credits: 8.7, rowCount: 2 }],
-                totalRows: 2, actualWorkNo: 'w1', hasMore: false, nextCursor: null, isComplete: true
-              }
-            });
-          } else {
-            // 周期全量：返回多天明细（模拟 30 天）
-            const items = [];
-            const dayTotals = [];
-            for (let i = 0; i < 30; i++) {
-              const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
-              const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-              items.push({ chargedAt: `${ds}T11:00:00+08:00`, consumeCredits: 10, modeCode: 'mode-a', appName: 'App', packCode: 'p1' });
-              dayTotals.push({ date: ds, credits: 10, rowCount: 1 });
-            }
-            callback({
-              ok: true,
-              data: { items, dayTotals, totalRows: 30, actualWorkNo: 'w1', hasMore: false, nextCursor: null, isComplete: true }
-            });
-          }
+          callback({
+            ok: true,
+            data: { items: mockItems, dayTotals: mockDayTotals, totalRows: mockItems.length, isComplete: true }
+          });
         } else {
           callback({ ok: false, error: { message: 'unknown type' } });
         }
@@ -124,208 +109,163 @@ window.chrome = {
     local: {
       get(keys, callback) {
         const result = {};
-        const keyArr = Array.isArray(keys) ? keys : [keys];
-        for (const k of keyArr) {
+        for (const k of (Array.isArray(keys) ? keys : [keys])) {
           if (storageMap.has(k)) result[k] = storageMap.get(k);
         }
         callback(result);
       },
       set(obj, callback) {
-        for (const k of Object.keys(obj)) storageMap.set(k, obj[k]);
+        Object.keys(obj).forEach(k => storageMap.set(k, obj[k]));
         if (callback) callback();
       }
     }
   },
-  tabs: {
-    create(opts) { /* no-op */ }
-  }
+  tabs: { create() {} }
 };
 
-// ---------- 加载各模块（按 popup.html 顺序） ----------
 const scripts = [
   'api.js', 'aggregator.js', 'quota.js', 'renderer.js',
   'tokenhub-api.js', 'tokenhub-quota.js', 'tokenhub-aggregator.js',
-  'tokenhub-renderer.js', 'popup.js'
+  'tokenhub-renderer.js', 'tokenhub-cockpit.js', 'popup.js'
 ];
-
 for (const s of scripts) {
-  const code = fs.readFileSync(path.join(DIR, s), 'utf8');
-  try {
-    window.eval(code);
-  } catch (err) {
-    console.error(`加载 ${s} 失败: ${err.message}`);
-    process.exit(1);
-  }
+  window.eval(fs.readFileSync(path.join(DIR, s), 'utf8'));
 }
 
-// ---------- 主流程 ----------
 async function main() {
-  console.log('\n=== 场景 1：打开插件默认「今天」tab，只发起当天范围请求 ===');
-  messageLog.length = 0;
-  window.document.dispatchEvent(new window.Event('DOMContentLoaded', { bubbles: true }));
-  await sleep(200);
+  const doc = window.document;
+  const root = doc.getElementById('tokenhubCockpit');
+  const q = sel => root.querySelector(sel);
+  const qa = sel => Array.from(root.querySelectorAll(sel));
+
+  console.log('\n=== 场景 1：默认「近7天」余量驾驶舱首载 ===');
+  doc.dispatchEvent(new window.Event('DOMContentLoaded', { bubbles: true }));
+  await sleep(150);
 
   const usageCalls = messageLog.filter(m => m.type === 'tokenhub-usage');
-  const todayCalls = usageCalls.filter(m => m.date === todayStr());
-  const fullCalls = usageCalls.filter(m => !m.date);
-  assert(todayCalls.length === 1, `「今天」首开只发起 1 次当天范围请求（实际 ${todayCalls.length}）`);
-  assert(usageCalls[0] && usageCalls[0].date === todayStr(), `首个 usage 请求带 date=今天（实际 ${usageCalls[0] && usageCalls[0].date}）`);
   const quotaCalls = messageLog.filter(m => m.type === 'tokenhub-quota');
-  assert(quotaCalls.length === 1, `quota 请求 1 次（实际 ${quotaCalls.length}）`);
-  // 预估链路：30days storage 缓存未命中 → prefetch 后台补全（异步发起全量请求，
-  // 不阻塞首屏渲染——这是方案 B 的异步补全设计，非「今天」主流程拉全量）
-  assert(fullCalls.length === 1, `预估数据后台异步补全发起 1 次全量请求（实际 ${fullCalls.length}）`);
-  // 表格渲染：今日数据
-  const tableBody = window.document.getElementById('tableBody');
-  assert(tableBody.children.length > 0, '「今天」表格已渲染');
-  const warnRow = Array.from(tableBody.children).some(tr => tr.textContent.includes('数据量过大'));
-  assert(!warnRow, '「今天」无 50 页截断警告');
+  assert(usageCalls.length === 1 && !usageCalls[0].date, `首载只拉 1 次周期全量（无 date，实际 ${JSON.stringify(usageCalls)}）`);
+  assert(quotaCalls.length === 1, `首载并行拉取 1 次额度接口（实际 ${quotaCalls.length}）`);
+  assert(q('[data-role="dashboard"]').style.display === 'block', '驾驶舱主内容已显示');
+  assert(q('[data-th-range="7days"]').classList.contains('is-on'), '默认选中「近7天」');
+  assert(qa('[data-role="bars"] .bar').length === 7, `默认渲染 7 根近7天柱（实际 ${qa('[data-role="bars"] .bar').length}）`);
+  assert(doc.getElementById('thResetDays').textContent === '10', '顶部余量天数为周期剩余完整日 10');
 
-  console.log('\n=== 场景 2：切时间范围各自独立请求与缓存命中 ===');
-  // 2a. 切「昨天」：新请求（date=昨天）
+  const expectedSafe = Math.round((24000 + 120.5) / 11 - 120.5);
+  assert(Number(q('[data-role="heroNum"]').textContent.replace(/,/g, '')) === expectedSafe, `今日可再用主数字公式正确（实际 ${q('[data-role="heroNum"]').textContent}，期望 ${expectedSafe}）`);
+  // 周期已过去 21 天（含今天），总 31 天 → 67.74%（不能误用剩余含今天 11 天算成 35% 或其它错误口径）
+  const expectedTimePct = 21 / 31 * 100;
+  const timeLeft = parseFloat(q('[data-role="timeMark"]').style.left);
+  const timeTitle = q('[data-role="timeMark"]').title;
+  assert(Math.abs(timeLeft - expectedTimePct) < 0.05 && timeTitle === `周期时间进度 ${Math.round(expectedTimePct)}%`,
+    `周期时间进度按含今天已过天数计算（刻度 ${timeLeft.toFixed(2)}%，提示 ${timeTitle}）`);
+  const expectedEndLabel = CYCLE_TO.slice(5).replace('-', '/') + ' 预计余';
+  assert(q('[data-role="verdictLine"]').textContent.includes(expectedEndLabel) && q('[data-role="verdictLine"]').title.includes('近 7 天日均'),
+    `周期末标签为「${expectedEndLabel}」且提示写明近 7 天样本（实际 ${q('[data-role="verdictLine"]').textContent}）`);
+  assert(q('[data-role="dayDetail"]').hidden, '默认不展开日明细、不显示操作说明段落');
+  assert(!root.textContent.includes('演示数据'), '正式驾驶舱不显示「演示数据」文案');
+
+  console.log('\n=== 场景 2：范围本地切换与真实周期边界 ===');
   messageLog.length = 0;
-  window.eval(`loadData('yesterday')`);
-  await sleep(200);
-  let yCalls = messageLog.filter(m => m.type === 'tokenhub-usage');
-  assert(yCalls.length === 1 && yCalls[0].date === yesterdayStr(), `切「昨天」发起 1 次 date=昨天 请求（实际 ${JSON.stringify(yCalls)}）`);
+  q('[data-th-range="14days"]').click();
+  await sleep(20);
+  assert(messageLog.length === 0, '切「近14天」零网络请求');
+  assert(qa('[data-role="bars"] .bar').length === 14, `近14天显示 14 根柱（实际 ${qa('[data-role="bars"] .bar').length}）`);
 
-  // 2b. 切「近7天」：新请求（全量，无 date）
+  q('[data-th-range="cycle"]').click();
+  await sleep(20);
+  assert(messageLog.length === 0, '切「本周期」零网络请求');
+  assert(qa('[data-role="bars"] .bar').length === 21, `本周期显示已过去的 21 个真实日期（实际 ${qa('[data-role="bars"] .bar').length}）`);
+
+  q('[data-th-range="7days"]').click();
+  await sleep(20);
+  assert(messageLog.length === 0 && qa('[data-role="bars"] .bar').length === 7, '切回近7天即时本地渲染零请求');
+
+  window.eval(`(function(){
+    const s = {
+      items: [], dayTotals: [{ date: '${TODAY}', credits: 10, rowCount: 1 }],
+      isComplete: true, modeMap: new Map(),
+      quotaData: { cycle: { dateFrom: '${TODAY}', dateTo: '${CYCLE_TO}', startDay: 23 }, productivity: { used: 10, total: 1000, remaining: 990, modes: [] } }
+    };
+    window.TokenHubCockpit.renderDashboard(s, '7days');
+  })()`);
+  assert(qa('[data-role="bars"] .bar').length === 1, '周期今天才重置时只显示 1 根真实日期柱，不伪造周期外 0');
+  assert(q('[data-role="verdictLine"]').title.includes('近 1 天日均'), '周期只有 1 天样本时提示如实写「近 1 天日均」');
+  await window.eval(`loadTokenHubDashboard(true)`);
+  await sleep(50);
+
+  console.log('\n=== 场景 3：柱形展开、模型筛选与公式浮层 ===');
+  const targetBar = qa('[data-role="bars"] .bar').find(b => Number(b.dataset.v) > 0);
+  targetBar.click();
+  await sleep(120);
+  assert(!q('[data-role="dayDetail"]').hidden && q('[data-role="dayDetail"]').textContent.includes('Model Alpha'), '点击柱形就地展开当日模型明细');
+  assert(q('[data-role="tooltip"]').hidden, '点击展开后悬停气泡已收起');
+  q('[data-role="dayDetail"] .dd__close').click();
+  assert(q('[data-role="dayDetail"]').hidden, '点击关闭按钮收起明细');
+
+  q('[data-role="filterBtn"]').click();
+  assert(!q('[data-role="menu"]').hidden, '点击「模型」打开筛选菜单');
+  q('[data-role="menu"] [data-model="Model Beta"]').click();
+  assert(q('[data-role="filterBtn"]').classList.contains('is-active'), '模型筛选生效并高亮筛选按钮');
+  q('[data-role="filterBtn"]').click();
+  q('[data-role="menu"] [data-model=""]').click();
+  assert(!q('[data-role="filterBtn"]').classList.contains('is-active'), '恢复全部模型筛选');
+
+  q('[data-role="formulaBtn"]').click();
+  assert(!q('[data-role="formula"]').hidden && q('[data-role="formula"]').textContent.includes('避免今天的用量被重复扣减'), '公式说明按需展开');
+  q('[data-role="formulaBtn"]').click();
+
+  console.log('\n=== 场景 4：强制刷新与视图切换缓存复用 ===');
   messageLog.length = 0;
-  window.eval(`loadData('7days')`);
-  await sleep(200);
-  let d7Calls = messageLog.filter(m => m.type === 'tokenhub-usage');
-  assert(d7Calls.length === 1 && !d7Calls[0].date, `切「近7天」发起 1 次全量请求（无 date）（实际 ${JSON.stringify(d7Calls)}）`);
+  doc.getElementById('thRefreshBtn').click();
+  await sleep(100);
+  assert(messageLog.filter(m => m.type === 'tokenhub-usage').length === 1, '点击顶部刷新强制重拉 1 次周期明细');
+  assert(messageLog.filter(m => m.type === 'tokenhub-quota').length === 1, '点击刷新同步重拉 1 次额度');
 
-  // 2c. 切「近30天」：新请求（全量）——注意 prefetch 已缓存 30days 会话缓存，可能零请求
   messageLog.length = 0;
-  window.eval(`loadData('30days')`);
-  await sleep(200);
-  let d30Calls = messageLog.filter(m => m.type === 'tokenhub-usage');
-  // prefetch（场景1）已发起 30days 全量请求并写入会话缓存，此处应命中缓存零请求
-  assert(d30Calls.length === 0, `切「近30天」命中 prefetch 会话缓存零请求（实际 ${d30Calls.length}）`);
+  doc.querySelector('.view-tab[data-view="models"]').click();
+  await sleep(50);
+  assert(doc.body.classList.contains('view--models') && doc.getElementById('modelView').style.display === 'block', '切到「模型」tab 显示原模型列表容器');
+  doc.querySelector('.view-tab[data-view="tokenhub"]').click();
+  await sleep(50);
+  assert(messageLog.length === 0, '从模型 tab 切回 TokenHub 复用快照零请求');
+  assert(q('[data-role="dashboard"]').style.display === 'block', '切回后驾驶舱正常恢复');
 
-  // 2d. 切回「今天」：命中会话缓存零请求
+  console.log('\n=== 场景 5：401 保留缓存与首次失败错误态 ===');
+  failMode = 401;
+  await window.eval(`loadTokenHubDashboard(true)`);
+  await sleep(50);
+  assert(!q('[data-role="authbar"]').hidden && q('[data-role="authbar"]').textContent.includes('登录态已失效'), '401 时显示内联登录失效缓存提示');
+  assert(q('[data-role="dashboard"]').style.display === 'block', '401 时保留上次成功数据在屏幕内');
+
+  failMode = null;
   messageLog.length = 0;
-  window.eval(`loadData('today')`);
-  await sleep(200);
-  let backCalls = messageLog.filter(m => m.type === 'tokenhub-usage');
-  assert(backCalls.length === 0, `切回「今天」命中会话缓存零请求（实际 ${backCalls.length}）`);
+  await window.eval(`loadTokenHubDashboard(true)`);
+  await sleep(60);
+  assert(messageLog.some(m => m.type === 'tokenhub-quota') && q('[data-role="authbar"]').hidden, '401 清缓存后恢复请求成功并收起提示');
 
-  // 2e. 切回「昨天」：命中缓存零请求
+  // 无缓存首次失败的展示与原地重试恢复
+  failMode = 500;
+  window.TokenHubCockpit.showError({ message: '模拟服务异常', status: 500 }, null);
+  assert(q('[data-role="error"]').style.display === 'flex' && q('[data-role="errorText"]').textContent.includes('模拟服务异常'), '无缓存首次失败时显示错误态与重试入口');
+  failMode = null;
+  q('[data-role="retry"]').click();
+  await sleep(80);
+  assert(q('[data-role="dashboard"]').style.display === 'block', '点击错误态「重试」后成功恢复驾驶舱');
+
+  console.log('\n=== 场景 6：会话缓存并发去重不回归 ===');
   messageLog.length = 0;
-  window.eval(`loadData('yesterday')`);
-  await sleep(200);
-  let backYCalls = messageLog.filter(m => m.type === 'tokenhub-usage');
-  assert(backYCalls.length === 0, `切回「昨天」命中会话缓存零请求（实际 ${backYCalls.length}）`);
-
-  console.log('\n=== 场景 3：预估数据链路（30days storage 缓存命中） ===');
-  // 场景 1 的 prefetch 已回写 30days storage 缓存。重新模拟「缓存命中」路径：
-  // 直接调用 getTokenHub30DaysDailyAvg（无 usageResultPromise），应命中 storage 缓存返回日均
-  const avg = await window.eval(`getTokenHub30DaysDailyAvg()`);
-  assert(avg !== null && typeof avg.dailyAvg === 'number' && avg.dailyAvg > 0, `30days 缓存命中返回日均（实际 ${avg && avg.dailyAvg}）`);
-  assert(avg.hourCurve && Array.isArray(avg.hourCurve.curve) && avg.hourCurve.curve.length === 24, 'hourCurve 24 长度数组');
-  assert(avg.hourCurve.sampleDays >= 7, `hourCurve 样本天数 >= 7（实际 ${avg.hourCurve.sampleDays}）`);
-
-  console.log('\n=== 场景 4：预估降级（无缓存、无全量数据时 estimate 为 null） ===');
-  // 清空 storage + 重置 prefetch 标记 + 清会话缓存，模拟全新 popup 首开「今天」
-  storageMap.clear();
-  window.eval(`
-    prefetchTokenHub30DaysForEstimate._started = false;
-    invalidateTokenHubSessionCache();
-  `);
-  // mock quota 请求正常，但拦截 prefetch 的全量请求（模拟补全失败）：
-  // 直接验证 getTokenHub30DaysDailyAvg 返回 null（降级）
-  const origSendMessage = window.chrome.runtime.sendMessage;
-  window.chrome.runtime.sendMessage = (message, callback) => {
-    if (message.type === 'tokenhub-usage' && !message.date) {
-      // 拦截全量请求：模拟失败
-      setTimeout(() => callback({ ok: false, error: { message: 'mock fail', status: 500 } }), 10);
-      return;
-    }
-    return origSendMessage(message, callback);
-  };
-  const avg2 = await window.eval(`getTokenHub30DaysDailyAvg()`);
-  assert(avg2 === null, '无缓存且全量请求失败时预估降级返回 null');
-  // 恢复 sendMessage
-  window.chrome.runtime.sendMessage = origSendMessage;
-  // 重置 prefetch 标记（catch 分支已重置，此处兜底）
-  window.eval(`prefetchTokenHub30DaysForEstimate._started = false;`);
-
-  console.log('\n=== 场景 5：重试强制刷新（失效会话缓存重新请求） ===');
-  messageLog.length = 0;
-  window.eval(`loadData('today', true)`);
-  await sleep(200);
-  let retryCalls = messageLog.filter(m => m.type === 'tokenhub-usage');
-  assert(retryCalls.length === 1 && retryCalls[0].date === todayStr(), `重试后强制重新请求「今天」（实际 ${JSON.stringify(retryCalls)}）`);
-
-  console.log('\n=== 场景 6：登录过期（401）失效会话缓存 ===');
-  // mock 401 响应（quota 也返回 401，贴近真实登录过期场景）
-  window.chrome.runtime.sendMessage = (message, callback) => {
-    setTimeout(() => callback({ ok: false, error: { message: '登录已过期', status: 401 } }), 10);
-  };
-  // 先失效会话缓存（模拟 TTL 过期后遇到登录过期），确保 usage 请求真实发出
   window.eval(`invalidateTokenHubSessionCache()`);
-  messageLog.length = 0;
-  window.eval(`loadData('today')`);
-  await sleep(400);
-  // 401 错误 UI 应显示（errorState 可见 + 错误文案 + 登录按钮）
-  const errorState = window.document.getElementById('errorState');
-  const errorText = window.document.getElementById('errorText');
-  const loginBtn = window.document.getElementById('loginBtn');
-  assert(errorState && errorState.style.display === 'flex', '登录过期时错误状态已显示');
-  assert(errorText && errorText.textContent.includes('登录'), `错误文案含登录提示（实际 ${errorText && errorText.textContent}）`);
-  assert(loginBtn && loginBtn.style.display === 'inline-flex', '登录按钮已显示');
-  // 401 错误应触发 invalidateTokenHubSessionCache（清空会话缓存）。
-  // 行为验证：恢复正常 mock 后再 loadData，若缓存已被清空则应重新发起请求
-  // （prefetch 的 30days 全量请求失败后已重置标记，此处可能再次发起后台补全——
-  // 属预估补全链路，不算「今天」主流程请求）
-  window.chrome.runtime.sendMessage = origSendMessage;
-  messageLog.length = 0;
-  window.eval(`loadData('today')`);
-  await sleep(200);
-  let after401Calls = messageLog.filter(m => m.type === 'tokenhub-usage' && m.date === todayStr());
-  assert(after401Calls.length === 1,
-    `登录过期清缓存后，下次加载重新请求「今天」（实际 ${JSON.stringify(after401Calls)}）`);
+  const samePromise = window.eval(`(function(){ const a = getSessionTokenHubUsage('7days'); const b = getSessionTokenHubUsage('7days'); return a === b; })()`);
+  await sleep(50);
+  assert(samePromise && messageLog.filter(m => m.type === 'tokenhub-usage').length === 1, '并发请求共享同一 Promise 只发一次请求');
 
-  console.log('\n=== 场景 7：缓存命中与并发去重 ===');
-  // 场景 6 已重新请求并写入 today 会话缓存，切回「今天」应零请求（缓存命中）
-  messageLog.length = 0;
-  window.eval(`loadData('today')`);
-  await sleep(200);
-  let hitCalls = messageLog.filter(m => m.type === 'tokenhub-usage');
-  assert(hitCalls.length === 0, `缓存命中时切「今天」零请求（实际 ${hitCalls.length}）`);
-  // 并发去重：同范围两次调用共享同一 Promise（缓存命中路径，不发请求）
-  const samePromise = window.eval(`
-    (function() {
-      const p1 = getSessionTokenHubUsage('today');
-      const p2 = getSessionTokenHubUsage('today');
-      return p1 === p2;
-    })()
-  `);
-  assert(samePromise === true, '并发去重：同范围两次调用共享同一 Promise');
-  // 并发去重（未命中路径）：换一个未加载的范围，两次调用应共享同一新请求
-  messageLog.length = 0;
-  const samePromise2 = window.eval(`
-    (function() {
-      const p1 = getSessionTokenHubUsage('7days');
-      const p2 = getSessionTokenHubUsage('7days');
-      return p1 === p2;
-    })()
-  `);
-  await sleep(200);
-  assert(samePromise2 === true, '未命中路径并发去重：两次调用共享同一 Promise');
-  let dedupCalls = messageLog.filter(m => m.type === 'tokenhub-usage');
-  assert(dedupCalls.length === 1, `未命中路径并发去重只发起 1 次请求（实际 ${dedupCalls.length}）`);
-
-  // ---------- 汇总 ----------
-  console.log('\n========== 汇总 ==========');
-  console.log(`通过: ${passCount}，失败: ${failCount}`);
+  console.log(`\n========== 汇总 ==========\n通过: ${passCount}，失败: ${failCount}`);
   if (failCount > 0) {
     console.log('失败项:', failures.join(' | '));
     process.exit(1);
-  } else {
-    console.log('全部通过 ✅');
   }
+  console.log('全部通过 ✅');
 }
 
 main().catch(err => {

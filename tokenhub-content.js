@@ -14,19 +14,26 @@
  */
 
 (() => {
-  const GLOBAL_FLAG = '__qoderTokenhubPageBridgeLoaded';
-  if (self[GLOBAL_FLAG]) return;
-  self[GLOBAL_FLAG] = true;
-
   const ALLOWED_URLS = new Set([
     'https://token-hub.alibaba-inc.com/bridge/api/user/usage/analysis/details/query',
     'https://token-hub.alibaba-inc.com/bridge/api/user/usage/credits/quota-summary'
   ]);
   const MAX_BODY_LENGTH = 65536;
-  const CONTENT_FETCH_TIMEOUT_MS = 25000;
+  const CONTENT_FETCH_TIMEOUT_MS = 8000;
+  const HANDLER_KEY = '__qoderTokenhubPageBridgeHandler';
 
-  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (!message || message.type !== 'tokenhub-page-fetch') return false;
+  // 重复注入时替换旧监听器，避免开发重载后多个 listener 同时抢答或旧代码不响应
+  if (self[HANDLER_KEY]) {
+    try { chrome.runtime.onMessage.removeListener(self[HANDLER_KEY]); } catch (_) {}
+  }
+
+  const handler = (message, sender, sendResponse) => {
+    if (!message || typeof message !== 'object') return false;
+    if (message.type === 'tokenhub-page-ping') {
+      if (!sender || sender.id === chrome.runtime.id) sendResponse({ ok: true });
+      return false;
+    }
+    if (message.type !== 'tokenhub-page-fetch') return false;
     if (sender && sender.id && sender.id !== chrome.runtime.id) return false;
 
     if (message.method !== 'POST' || !ALLOWED_URLS.has(message.url) ||
@@ -76,5 +83,8 @@
       });
 
     return true;
-  });
+  };
+
+  self[HANDLER_KEY] = handler;
+  chrome.runtime.onMessage.addListener(handler);
 })();

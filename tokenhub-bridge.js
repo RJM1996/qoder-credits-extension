@@ -22,6 +22,8 @@
   // 15s 小于 MV3 Service Worker 30s 空闲挂起阈值，确保 SW 挂起前定时器已执行清理
   const DEFAULT_IDLE_CLOSE_MS = 15000;
   const DEFAULT_TAB_READY_TIMEOUT_MS = 15000;
+  const DEFAULT_PING_TIMEOUT_MS = 1500;
+  const DEFAULT_ATTEMPT_TIMEOUT_MS = 10000;
 
   /**
    * 创建 TokenHub 页面桥接实例（返回兼容 fetch 的传输函数）
@@ -30,6 +32,8 @@
    * @param {object} [options.chromeApi] - chrome API（测试可注入 mock）
    * @param {number} [options.idleCloseMs] - 临时标签页空闲关闭时间
    * @param {number} [options.tabReadyTimeoutMs] - 等待标签页加载超时
+   * @param {number} [options.pingTimeoutMs] - 注入后握手超时
+   * @param {number} [options.attemptTimeoutMs] - 单次页面桥接尝试超时（超时自动换标签重试）
    * @returns {{fetch: function(string, object): Promise<object>, dispose: function(): void}}
    */
   function createTokenHubPageBridge(options) {
@@ -37,6 +41,8 @@
     const chromeApi = opts.chromeApi || chrome;
     const idleCloseMs = opts.idleCloseMs || DEFAULT_IDLE_CLOSE_MS;
     const tabReadyTimeoutMs = opts.tabReadyTimeoutMs || DEFAULT_TAB_READY_TIMEOUT_MS;
+    const pingTimeoutMs = opts.pingTimeoutMs || DEFAULT_PING_TIMEOUT_MS;
+    const attemptTimeoutMs = opts.attemptTimeoutMs || DEFAULT_ATTEMPT_TIMEOUT_MS;
 
     /** 当前复用的页面通道：{tabId, owned} | null */
     let currentChannel = null;
@@ -91,45 +97,6 @@
           });
         } catch (err) {
           resolve(null);
-        }
-      });
-    }
-
-    function waitForTabComplete(tabId) {
-      return new Promise(async (resolve, reject) => {
-        let settled = false;
-        const timer = setTimeout(() => {
-          finish(new Error('TokenHub 页面加载超时，请重试'));
-        }, tabReadyTimeoutMs);
-
-        function finish(err, tab) {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          try {
-            if (chromeApi.tabs.onUpdated) chromeApi.tabs.onUpdated.removeListener(onUpdated);
-          } catch (e) { /* 忽略移除监听异常 */ }
-          if (err) reject(err);
-          else resolve(tab);
-        }
-
-        function onUpdated(updatedTabId, changeInfo) {
-          if (updatedTabId !== tabId || !changeInfo || changeInfo.status !== 'complete') return;
-          getTab(tabId).then(tab => {
-            if (tab && tab.status === 'complete') finish(null, tab);
-          });
-        }
-
-        try {
-          if (chromeApi.tabs.onUpdated) chromeApi.tabs.onUpdated.addListener(onUpdated);
-          const tab = await getTab(tabId);
-          if (!tab) {
-            finish(new Error('TokenHub 页面已被关闭'));
-            return;
-          }
-          if (tab.status === 'complete') finish(null, tab);
-        } catch (err) {
-          finish(err);
         }
       });
     }
@@ -190,15 +157,27 @@
     async function tryUseExistingTab(tab) {
       if (!tab || tab.id === undefined || tab.discarded) return null;
       try {
-        // 先等待已打开页面加载完成（避免向 about:blank 或加载中页面注入失败）
-        if (tab.status && tab.status !== 'complete') {
-          await waitForTabComplete(tab.id);
-        }
-        await injectBridgeScript(tab.id);
+        // 不等 tab.status === 'complete'：TokenHub 页常因外部资源长时间处于 loading，
+        // DOM 就绪后即可注入桥接并做同源 fetch；未就绪时每 200ms 重试（上限 5s）
+        const ready = await injectAndPingUntilReady(tab.id);
+        if (!ready) return null;
         return { tabId: tab.id, owned: false };
-      } catch (err) {
+      } catch (_) {
         return null;
       }
+    }
+
+    async function injectAndPingUntilReady(tabId) {
+      const maxWait = Math.min(tabReadyTimeoutMs, 5000);
+      const deadline = Date.now() + maxWait;
+      while (Date.now() < deadline) {
+        try {
+          await injectBridgeScript(tabId);
+          if (await sendTabPing(tabId)) return true;
+        } catch (_) {}
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      return false;
     }
 
     async function acquireChannel() {
@@ -229,8 +208,8 @@
           const created = await createTab({ url: TOKENHUB_BRIDGE_PAGE_URL, active: false });
           const tabId = created.id;
           try {
-            await waitForTabComplete(tabId);
-            await injectBridgeScript(tabId);
+            const ready = await injectAndPingUntilReady(tabId);
+            if (!ready) throw new Error('TokenHub 页面桥接握手超时，请重试');
             const channel = { tabId, owned: true };
             currentChannel = channel;
             scheduleIdleClose(channel);
@@ -248,7 +227,28 @@
     }
 
     function isTabTransportError(message) {
-      return /No tab with id|Tab was closed|Receiving end does not exist|Could not establish connection|Cannot access contents of the page|Frame with ID .* was removed|The tab was closed|Permission denied|host permissions/i.test(message || '');
+      return /No tab with id|Tab was closed|Receiving end does not exist|Could not establish connection|Cannot access contents of the page|Frame with ID .* was removed|The tab was closed|Permission denied|host permissions|页面桥接响应超时/i.test(message || '');
+    }
+
+    function sendTabPing(tabId) {
+      return new Promise(resolve => {
+        let settled = false;
+        const timer = setTimeout(() => finish(false), pingTimeoutMs);
+        function finish(ok) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(ok);
+        }
+        try {
+          chromeApi.tabs.sendMessage(tabId, { type: 'tokenhub-page-ping' }, response => {
+            if (lastErrorMessage()) finish(false);
+            else finish(!!(response && response.ok));
+          });
+        } catch (_) {
+          finish(false);
+        }
+      });
     }
 
     function sendFetchMessage(channel, payload, externalSignal) {
@@ -328,8 +328,23 @@
       // 最多尝试 2 次：首次优先复用缓存通道，通信失败则丢弃缓存重建通道
       for (let attempt = 0; attempt < 2; attempt++) {
         const channel = await acquireChannel();
+        const attemptController = new AbortController();
+        let attemptTimedOut = false;
+        const timer = setTimeout(() => {
+          attemptTimedOut = true;
+          attemptController.abort();
+        }, attemptTimeoutMs);
+        const outerSignal = options.signal;
+        const forwardAbort = () => attemptController.abort();
+        if (outerSignal) {
+          if (outerSignal.aborted) attemptController.abort();
+          else outerSignal.addEventListener('abort', forwardAbort, { once: true });
+        }
+
         try {
-          const result = await sendFetchMessage(channel, payload, options.signal);
+          const result = await sendFetchMessage(channel, payload, attemptController.signal);
+          clearTimeout(timer);
+          if (outerSignal) outerSignal.removeEventListener('abort', forwardAbort);
           releaseChannel(channel);
 
           if (!result.ok) {
@@ -341,12 +356,22 @@
           }
           return buildResponseObject(result.response || {});
         } catch (err) {
+          clearTimeout(timer);
+          if (outerSignal) outerSignal.removeEventListener('abort', forwardAbort);
           releaseChannel(channel);
-          if (err && err.name === 'AbortError') throw err;
           const message = (err && err.message) || String(err);
-          if (attempt === 0 && isTabTransportError(message)) {
+          const callerAborted = !!(options.signal && options.signal.aborted);
+          if (callerAborted) {
+            err.name = 'AbortError';
+            throw err;
+          }
+          const retryable = attemptTimedOut || (err && err.name === 'AbortError') || isTabTransportError(message);
+          if (attempt === 0 && retryable) {
             invalidateChannel(channel);
             continue;
+          }
+          if (attemptTimedOut) {
+            throw new Error('TokenHub 页面桥接响应超时，请重试');
           }
           throw err;
         }

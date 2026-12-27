@@ -48,6 +48,8 @@ function createChromeMock(initialTabs, responder) {
   const updatedListeners = new Set();
   const removedListeners = new Set();
   let lastError = null;
+  const silentPingTabs = new Set();
+  let silentFetchCount = 0;
 
   function withError(err, fn) {
     lastError = err ? { message: err } : null;
@@ -61,6 +63,8 @@ function createChromeMock(initialTabs, responder) {
     messageLog,
     get createdCount() { return createdCount; },
     setResponder(fn) { responder = fn; },
+    setSilentPing(ids) { ids.forEach(id => silentPingTabs.add(id)); },
+    setSilentFetches(count) { silentFetchCount = count; },
     api: {
       runtime: {
         get lastError() { return lastError; }
@@ -106,8 +110,13 @@ function createChromeMock(initialTabs, responder) {
           setTimeout(() => callback(), 0);
         },
         sendMessage(tabId, message, callback) {
+          if (message.type === 'tokenhub-page-ping') {
+            if (!silentPingTabs.has(tabId)) setTimeout(() => callback({ ok: true }), 0);
+            return;
+          }
           messageLog.push({ tabId, message });
           setTimeout(async () => {
+            if (silentFetchCount > 0) { silentFetchCount--; return; } // 模拟桥接请求挂起
             if (!tabs.has(tabId)) {
               withError('No tab with id: ' + tabId, () => callback(undefined));
               return;
@@ -123,7 +132,7 @@ function createChromeMock(initialTabs, responder) {
 }
 
 function loadBridge(chromeMock, options) {
-  const context = { chrome: chromeMock.api, console, setTimeout, clearTimeout };
+  const context = { chrome: chromeMock.api, console, setTimeout, clearTimeout, AbortController };
   context.self = context;
   vm.runInNewContext(fs.readFileSync(path.join(DIR, 'tokenhub-bridge.js'), 'utf8'), context);
   return context.TokenHubPageBridge.create(Object.assign({ chromeApi: chromeMock.api }, options));
@@ -224,9 +233,41 @@ async function main() {
     assert(!!loginErr && loginErr.status === 401 && loginErr.loginExpired === true, '真正未登录重定向仍识别为登录过期 401');
   }
 
+  console.log('--- 4.5 握手与超时自动切换健康标签 ---');
+  {
+    const mock = createChromeMock([
+      { id: 40, url: 'https://token-hub.alibaba-inc.com/bridge/usage/credits', active: true, status: 'loading' }
+    ], async () => ({ ok: true, response: { status: 200, type: 'basic', contentType: 'application/json', text: '{"ok":1}' } }));
+    const bridge = loadBridge(mock, { tabReadyTimeoutMs: 5000 });
+    const t0 = Date.now();
+    const res = await bridge.fetch(QUOTA_URL, { method: 'POST', body: '{}' });
+    assert(res.status === 200 && (Date.now() - t0) < 500, '已有标签一直处于 loading 时也立即注入桥接，不等 complete');
+  }
+  {
+    const mock = createChromeMock([
+      { id: 41, url: 'https://token-hub.alibaba-inc.com/bridge/usage/credits', active: true },
+      { id: 42, url: 'https://token-hub.alibaba-inc.com/bridge/usage/credits', active: false }
+    ], async () => ({ ok: true, response: { status: 200, type: 'basic', contentType: 'application/json', text: '{"ok":1}' } }));
+    mock.setSilentPing([41]);
+    const bridge = loadBridge(mock, { pingTimeoutMs: 25 });
+    const res = await bridge.fetch(QUOTA_URL, { method: 'POST', body: '{}' });
+    assert(res.status === 200 && mock.createdCount === 0 && mock.messageLog.some(m => m.tabId === 42), '首个标签 ping 超时后自动切换健康标签且不新建标签页');
+  }
+  {
+    const mock = createChromeMock([
+      { id: 51, url: 'https://token-hub.alibaba-inc.com/bridge/usage/credits', active: true },
+      { id: 52, url: 'https://token-hub.alibaba-inc.com/bridge/usage/credits', active: false }
+    ], async () => ({ ok: true, response: { status: 200, type: 'basic', contentType: 'application/json', text: '{"ok":1}' } }));
+    mock.setSilentFetches(1);
+    const bridge = loadBridge(mock, { attemptTimeoutMs: 40, pingTimeoutMs: 50 });
+    const res = await bridge.fetch(QUOTA_URL, { method: 'POST', body: '{}' });
+    assert(res.status === 200 && mock.messageLog.length >= 2, '首次桥接请求挂起超时后自动重试成功');
+  }
+
   console.log('--- 5. 内容脚本安全校验与同源 fetch 参数 ---');
   {
     let listener = null;
+    let removedCount = 0;
     let capturedFetch = null;
     const ctx = {
       AbortController, setTimeout, clearTimeout,
@@ -241,7 +282,10 @@ async function main() {
       chrome: {
         runtime: {
           id: 'ext-id',
-          onMessage: { addListener(fn) { listener = fn; } }
+          onMessage: {
+            addListener(fn) { listener = fn; },
+            removeListener(fn) { if (listener === fn) removedCount++; }
+          }
         }
       }
     };
@@ -250,6 +294,11 @@ async function main() {
     // 重复注入不会重复注册监听器
     vm.runInNewContext(fs.readFileSync(path.join(DIR, 'tokenhub-content.js'), 'utf8'), ctx);
     assert(typeof listener === 'function', '内容脚本成功注册消息监听');
+    assert(removedCount === 1, '重复注入时移除旧监听器，避免多监听器抢答');
+
+    let pong = null;
+    listener({ type: 'tokenhub-page-ping' }, { id: 'ext-id' }, r => { pong = r; });
+    assert(pong && pong.ok === true, '内容脚本响应桥接 ping 握手');
 
     let rejected = null;
     listener({ type: 'tokenhub-page-fetch', url: 'https://evil.example.com/api', method: 'POST', body: '{}' }, { id: 'ext-id' }, r => { rejected = r; });
