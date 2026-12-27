@@ -4,7 +4,8 @@
  * ============================================================
  *
  * 职责：
- *   1. POST 调用 TokenHub 用量明细查询接口（携带登录态 cookie）
+ *   1. POST 调用 TokenHub 用量明细查询接口（携带登录态 cookie；
+ *      background 环境下由 TokenHubFetch 桥接到 TokenHub 页面同源上下文执行）
  *   2. 处理 cursor 游标分页：data.hasMore / data.nextCursor，循环拉全量
  *   3. 15s 超时保护（AbortController）
  *   4. 最大页数限制（防止无限分页）
@@ -26,6 +27,8 @@
  *
  * 关键约束：
  *   - credentials: 'include' 携带 token-hub.alibaba-inc.com 登录态 cookie
+ *   - background 中优先使用 self.TokenHubFetch（页面桥接请求函数），
+ *     避免扩展后台跨站请求上下文缺失 TokenHub 会话 Cookie 导致误判登录过期
  *   - 每页 pageSize 提升到 100 以减少请求轮次
  *   - 请求头补齐 Accept-Language，贴近真实浏览器请求，降低网关/WAF 拦截概率
  * ============================================================
@@ -48,6 +51,25 @@ const TOKENHUB_MAX_PAGES = 50;
 
 /** 请求超时时间（毫秒） */
 const TOKENHUB_REQUEST_TIMEOUT_MS = 15000;
+
+/**
+ * 发起 TokenHub HTTP 请求
+ *
+ * background service worker 中默认的全局 fetch 处于扩展跨站上下文，部分
+ * 浏览器/Cookie 分区策略下不会附带 TokenHub 会话 Cookie（页面已登录但接口
+ * 302 跳 SSO）。background 会注入 TokenHubFetch 走同源页面桥接；popup 等
+ * 未注入环境保持原生 fetch 行为。
+ *
+ * @param {string} url - 请求地址
+ * @param {object} options - fetch 参数
+ * @returns {Promise<Response|object>} 与 fetch Response 兼容的响应对象
+ */
+function tokenhubHttpFetch(url, options) {
+  if (TOKENHUB_GLOBAL && typeof TOKENHUB_GLOBAL.TokenHubFetch === 'function') {
+    return TOKENHUB_GLOBAL.TokenHubFetch(url, options);
+  }
+  return fetch(url, options);
+}
 
 /**
  * 将 HTTP 状态码映射为用户友好的错误消息（TokenHub 语境）
@@ -115,17 +137,23 @@ function tokenhubLoginExpiredError() {
  *
  * @param {string|null} cursor - 游标（首页传 null）
  * @param {AbortSignal} signal - AbortController 信号
+ * @param {string|null} [date=null] - 查询日期（'YYYY-MM-DD'）：
+ *   null → period:'cycle' 查询当前周期全量明细（原行为，供近7天/近30天与
+ *   预估数据补全使用）；传具体日期 → 只返回当天明细（按时间范围按需加载，
+ *   单日数据量小，无 50 页截断问题）
  * @returns {Promise<object>} 响应 JSON（data 字段）
  * @throws {Error} 请求失败时抛出带友好消息与 status 属性的错误
  */
-async function tokenhubFetchPage(cursor, signal) {
+async function tokenhubFetchPage(cursor, signal, date) {
   const body = {
+    // date 传具体日期时按天查询；否则按周期全量（period 保持 'cycle'，
+    // 接口在 date 非空时优先按 date 过滤，实测 date: "2026-12-22" 只返回当天明细）
     period: 'cycle',
     targetWorkNo: null,
     packCode: null,
     appName: null,
     modeCode: null,
-    date: null,
+    date: date || null,
     pageSize: TOKENHUB_PAGE_SIZE,
     cursor: cursor || null,
     groupPacks: true,
@@ -134,7 +162,7 @@ async function tokenhubFetchPage(cursor, signal) {
 
   let resp;
   try {
-    resp = await fetch(TOKENHUB_API_URL, {
+    resp = await tokenhubHttpFetch(TOKENHUB_API_URL, {
       method: 'POST',
       credentials: 'include', // 携带 token-hub.alibaba-inc.com 登录态 cookie
       // 不 follow 重定向：登录态失效时服务端 302 到 SSO 登录页（未授权域），
@@ -197,7 +225,7 @@ async function tokenhubFetchPage(cursor, signal) {
 }
 
 /**
- * 拉取 TokenHub 当前周期全部用量明细（自动 cursor 分页）
+ * 拉取 TokenHub 用量明细（自动 cursor 分页）
  *
  * 核心逻辑：
  *   1. 首页 cursor = null
@@ -205,12 +233,19 @@ async function tokenhubFetchPage(cursor, signal) {
  *   3. 合并所有页的 items 数组
  *   4. 最大 TOKENHUB_MAX_PAGES 页限制，超出时停止并标记不完整
  *
+ * 查询范围（按时间范围按需加载优化）：
+ *   - date = null：查询当前周期全量明细（原行为；近7天/近30天视图与
+ *     预估数据补全使用）
+ *   - date = 'YYYY-MM-DD'：只查询当天明细（「今天」「昨天」视图使用，
+ *     单日数据量小，通常 1 页即完成，无 50 页截断问题）
+ *
  * @param {function} [onProgress] - 进度回调 (loadedCount, page) => void
  * @param {AbortSignal} [externalSignal] - 外部 AbortSignal（用户切换时取消）
+ * @param {string|null} [date=null] - 查询日期（null = 周期全量）
  * @returns {Promise<{items: Array, dayTotals: Array, totalRows: number, isComplete: boolean}>}
  * @throws {Error} 请求失败时抛出
  */
-async function fetchTokenHubUsage(onProgress, externalSignal) {
+async function fetchTokenHubUsage(onProgress, externalSignal, date) {
   // 创建内部 AbortController，同时监听外部 signal
   const internalController = new AbortController();
   let timeoutHandle = null;
@@ -242,7 +277,7 @@ async function fetchTokenHubUsage(onProgress, externalSignal) {
         internalController.abort();
       }, TOKENHUB_REQUEST_TIMEOUT_MS);
 
-      const data = await tokenhubFetchPage(cursor, internalController.signal);
+      const data = await tokenhubFetchPage(cursor, internalController.signal, date);
 
       clearTimeout(timeoutHandle);
       timeoutHandle = null;
@@ -320,7 +355,7 @@ async function fetchTokenHubQuota(externalSignal) {
   try {
     let resp;
     try {
-      resp = await fetch(TOKENHUB_QUOTA_API_URL, {
+      resp = await tokenhubHttpFetch(TOKENHUB_QUOTA_API_URL, {
         method: 'POST',
         credentials: 'include', // 携带 token-hub.alibaba-inc.com 登录态 cookie
         // 不 follow 重定向：登录态失效时 302 到 SSO 登录页（未授权域），

@@ -69,11 +69,17 @@ let tokenhubGeneration = 0;
  * {ok:false, error:{message, status}}，此处还原为带 status 的 Error。
  *
  * @param {string} type - 'tokenhub-usage' | 'tokenhub-quota'
+ * @param {string|null} [date=null] - 'tokenhub-usage' 专用：查询日期
+ *   （'YYYY-MM-DD'，只返回当天明细）；null 查询周期全量
  * @returns {Promise<object>} 成功时 resolve 数据；失败时 reject Error（含 status）
  */
-function callTokenHubBackground(type) {
+function callTokenHubBackground(type, date) {
   return new Promise((resolve, reject) => {
-    chrome.runtime.sendMessage({ type }, response => {
+    const message = { type };
+    if (type === 'tokenhub-usage' && date) {
+      message.date = date;
+    }
+    chrome.runtime.sendMessage(message, response => {
       if (chrome.runtime.lastError) {
         reject(new Error('后台服务通信失败，请重新加载插件后重试'));
         return;
@@ -107,10 +113,11 @@ function callTokenHubBackground(type) {
  * 见 tokenhubGeneration 注释。
  *
  * @param {string} type - 'tokenhub-usage' | 'tokenhub-quota'
+ * @param {string|null} [date=null] - 'tokenhub-usage' 专用：查询日期
  * @returns {Promise<object>} background 返回的数据
  */
-async function requestTokenHub(type) {
-  return callTokenHubBackground(type);
+async function requestTokenHub(type, date) {
+  return callTokenHubBackground(type, date);
 }
 
 /** 当前 generation 是否仍为最新（过期响应应被忽略） */
@@ -121,13 +128,15 @@ function isLatestTokenHubGeneration(generation) {
 /**
  * TokenHub 会话级缓存（popup 生命周期内，切换时间范围/视图零网络请求）
  *
- * 背景：TokenHub 明细接口按周期（cycle）返回全量数据，时间范围在本地
- * 过滤——同一周期内切换时间范围理论上无需重新请求；切换视图（TokenHub↔
- * Qoder↔模型）同理。原实现每次切换都重新请求 usage + quota，导致 spinner
- * 长时间显示（用户反馈慢）。
+ * 背景：原实现「今天」tab 也拉取周期全量明细（本地过滤），数据量超过 50 页
+ * 被截断且加载慢（用户反馈）。按时间范围按需加载优化后：
+ *   - 「今天」「昨天」：明细接口 date 参数只拉当天数据（单次请求、数据量小）
+ *   - 「近7天」「近30天」：仍拉周期全量（一次请求覆盖多天，配合 storage 缓存）
  *
- * 策略：
- *   - usage / quota 各缓存请求 Promise（并发去重：多个调用方共享同一请求）
+ * 策略（保持原有缓存语义，仅按时间范围分 key）：
+ *   - usage 按时间范围分 key 缓存请求 Promise（today/yesterday/7days/30days
+ *     各自独立；并发去重：多个调用方共享同一请求）
+ *   - quota 单独缓存（不分范围，quota-summary 与时间范围无关）
  *   - 时效 5 分钟（popup 生命周期内自动过期重新请求，平衡数据新鲜度与速度）
  *   - 失效时机：手动点「重试」/ 登录过期错误（invalidateTokenHubSessionCache）
  *   - 纯缓存不后台刷新（stale-while-revalidate 会引入渲染竞态，简单可靠优先；
@@ -139,8 +148,9 @@ function isLatestTokenHubGeneration(generation) {
 const TOKENHUB_SESSION_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const tokenhubSessionCache = {
-  usagePromise: null, // Promise<{items, dayTotals, isComplete}> | null
-  usageTime: 0,       // 缓存写入时间戳（毫秒）
+  // 按时间范围分 key 的 usage 缓存：range → {promise, time}
+  // today/yesterday → date 参数单日查询；7days/30days → 周期全量查询
+  usageByRange: {},
   quotaPromise: null, // Promise<quotaData> | null
   quotaTime: 0
 };
@@ -156,23 +166,34 @@ function isTokenHubSessionCacheExpired(time) {
 }
 
 /**
- * 获取（或发起并缓存）TokenHub usage 请求（会话级，并发去重）
+ * 获取（或发起并缓存）TokenHub usage 请求（会话级，按时间范围分 key，并发去重）
  *
+ * 查询范围映射（按时间范围按需加载）：
+ *   - today → date = 今天（YYYY-MM-DD，本地时区）
+ *   - yesterday → date = 昨天
+ *   - 7days / 30days → date = null（周期全量，本地过滤）
+ *
+ * @param {string} range - 时间范围（'today' | 'yesterday' | '7days' | '30days'）
  * @param {boolean} [forceRefresh=false] - true 时强制重新请求（重试/登录恢复）
  * @returns {Promise<{items: Array, dayTotals: Array, isComplete: boolean}>}
  */
-function getSessionTokenHubUsage(forceRefresh) {
-  if (!forceRefresh && tokenhubSessionCache.usagePromise && !isTokenHubSessionCacheExpired(tokenhubSessionCache.usageTime)) {
-    return tokenhubSessionCache.usagePromise;
+function getSessionTokenHubUsage(range, forceRefresh) {
+  const entry = tokenhubSessionCache.usageByRange[range];
+  if (!forceRefresh && entry && entry.promise && !isTokenHubSessionCacheExpired(entry.time)) {
+    return entry.promise;
   }
-  const promise = requestTokenHub('tokenhub-usage');
-  tokenhubSessionCache.usagePromise = promise;
-  tokenhubSessionCache.usageTime = Date.now();
+  // 按时间范围映射查询日期：today/yesterday 传具体日期（单日查询），
+  // 7days/30days 传 null（周期全量）
+  const queryDate = (range === 'today') ? getTodayStr()
+    : (range === 'yesterday') ? getYesterdayStr()
+    : null;
+  const promise = requestTokenHub('tokenhub-usage', queryDate);
+  tokenhubSessionCache.usageByRange[range] = { promise, time: Date.now() };
   // 失败时清除缓存（下次调用重新请求，避免缓存 rejected Promise）
   promise.catch(() => {
-    if (tokenhubSessionCache.usagePromise === promise) {
-      tokenhubSessionCache.usagePromise = null;
-      tokenhubSessionCache.usageTime = 0;
+    const cur = tokenhubSessionCache.usageByRange[range];
+    if (cur && cur.promise === promise) {
+      delete tokenhubSessionCache.usageByRange[range];
     }
   });
   return promise;
@@ -204,8 +225,7 @@ function getSessionTokenHubQuota(forceRefresh) {
  * 失效 TokenHub 会话缓存（手动重试 / 登录过期恢复后强制刷新）
  */
 function invalidateTokenHubSessionCache() {
-  tokenhubSessionCache.usagePromise = null;
-  tokenhubSessionCache.usageTime = 0;
+  tokenhubSessionCache.usageByRange = {};
   tokenhubSessionCache.quotaPromise = null;
   tokenhubSessionCache.quotaTime = 0;
 }
@@ -233,6 +253,18 @@ let viewTabButtons = [];
  */
 function getTodayStr() {
   const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * 获取昨天的日期字符串（YYYY-MM-DD，本地时区）
+ *
+ * 「昨天」面板按需加载用：明细接口 date 参数传昨天日期，只拉当天明细。
+ *
+ * @returns {string}
+ */
+function getYesterdayStr() {
+  const d = new Date(Date.now() - 24 * 60 * 60 * 1000);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
@@ -512,10 +544,13 @@ async function get30DaysDailyAvg() {
 /**
  * 获取 TokenHub 近 30 天日均积分与日内消耗曲线（用于配额规划与今日剩余预估）
  *
- * 数据来源优先级：
- *   1. 调用方传入的 usageResultPromise（主流程已拉取的全量明细，复用去重）
- *   2. 30days 面板缓存（当天有效）
- *   3. 经 background 单独拉取全量明细
+ * 按时间范围按需加载优化后的数据来源优先级（方案 B+C 混合）：
+ *   1. 30days 面板 storage 缓存（当天有效，含旧数据现场重算 hourCurve 机制）
+ *   2. 调用方传入的 usageResultPromise（仅 7days/30days 主流程的全量明细，
+ *      复用去重；「今天」单日数据不适用——30 天日均需要多天样本）
+ *   3. 均未命中 → 返回 null（预估降级显示「—」），同时后台异步拉取周期
+ *      全量补全 30days 缓存（下次打开 popup 即有预估数据，不阻塞本次首屏）
+ *
  * 拉取失败或无数据时返回 null（规划与预估降级）。
  *
  * 返回结构（增量扩展，旧调用方只取 dailyAvg 字段不受影响）：
@@ -524,12 +559,29 @@ async function get30DaysDailyAvg() {
  *   缓存命中但无 hourCurve 字段（旧缓存）时，从 cached.items 现场重算。
  *
  * @param {Promise<object>} [usageResultPromise] - 主流程的 usage 结果 Promise
- *   （{items, dayTotals, isComplete}，resolve 后复用，避免重复请求）
+ *   （{items, dayTotals, isComplete}，resolve 后复用，避免重复请求；
+ *   仅在主流程拉的是周期全量数据时传入）
  * @returns {Promise<{dailyAvg: number, hourCurve: object}|null>} 日均+小时曲线，无数据/失败返回 null
  */
 async function getTokenHub30DaysDailyAvg(usageResultPromise) {
   try {
-    // 优先复用主流程已发起的 usage 请求结果（避免重复全量拉取）
+    // 1. 先查 30days 面板缓存（当天有效，TokenHub 视图）
+    const cached = await getCache('tokenhub', '30days');
+    if (cached && cached.aggregated && cached.aggregated.summary) {
+      if (cached.aggregated.summary.dayCount > 0) {
+        // 旧缓存无 hourCurve 时从 items 现场重算（缓存结构增量兼容）
+        const hourCurve = cached.hourCurve
+          || (Array.isArray(cached.items)
+            ? window.TokenHubAggregator.tokenhubAggregateHourly(
+                window.TokenHubAggregator.tokenhubFilterByRange(cached.items, '30days')
+              )
+            : null);
+        return { dailyAvg: cached.aggregated.summary.dailyAvgCredits, hourCurve };
+      }
+      return null; // 缓存存在但无记录
+    }
+
+    // 2. 复用主流程已发起的全量 usage 请求结果（仅 7days/30days 主流程传入）
     if (usageResultPromise) {
       const result = await usageResultPromise;
       const filtered = window.TokenHubAggregator.tokenhubFilterByRange(result.items, '30days');
@@ -551,40 +603,10 @@ async function getTokenHub30DaysDailyAvg(usageResultPromise) {
       return null;
     }
 
-    // 先查 30days 面板缓存（当天有效，TokenHub 视图）
-    const cached = await getCache('tokenhub', '30days');
-    if (cached && cached.aggregated && cached.aggregated.summary) {
-      if (cached.aggregated.summary.dayCount > 0) {
-        // 旧缓存无 hourCurve 时从 items 现场重算（缓存结构增量兼容）
-        const hourCurve = cached.hourCurve
-          || (Array.isArray(cached.items)
-            ? window.TokenHubAggregator.tokenhubAggregateHourly(
-                window.TokenHubAggregator.tokenhubFilterByRange(cached.items, '30days')
-              )
-            : null);
-        return { dailyAvg: cached.aggregated.summary.dailyAvgCredits, hourCurve };
-      }
-      return null; // 缓存存在但无记录
-    }
-
-    // 缓存未命中，经 background 拉取当前周期全量明细后本地过滤近 30 天
-    const result = await requestTokenHub('tokenhub-usage');
-    const filtered = window.TokenHubAggregator.tokenhubFilterByRange(result.items, '30days');
-    const aggregated = window.TokenHubAggregator.tokenhubAggregate(filtered);
-    const hourCurve = window.TokenHubAggregator.tokenhubAggregateHourly(filtered);
-
-    // 回写缓存，供 30days 面板复用
-    await setCache('tokenhub', '30days', {
-      items: result.items,
-      dayTotals: result.dayTotals,
-      isComplete: result.isComplete,
-      aggregated,
-      hourCurve
-    });
-
-    if (aggregated.summary.dayCount > 0) {
-      return { dailyAvg: aggregated.summary.dailyAvgCredits, hourCurve };
-    }
+    // 3. 缓存未命中且无全量数据可复用（「今天」/「昨天」首开场景）：
+    //    本次预估降级返回 null（UI 显示「—」），后台异步拉取周期全量补全
+    //    30days 缓存——不阻塞首屏渲染，下次打开 popup 预估即恢复
+    prefetchTokenHub30DaysForEstimate();
     return null;
   } catch (err) {
     // 日均获取失败不阻塞配额卡片，规划降级
@@ -593,17 +615,54 @@ async function getTokenHub30DaysDailyAvg(usageResultPromise) {
 }
 
 /**
+ * 后台异步补全 30days 缓存（预估数据链路，方案 B 的异步补全部分）
+ *
+ * 触发场景：「今天」/「昨天」tab 首开且 30days storage 缓存未命中时，
+ * 预估数据（dailyAvg30/hourCurve）暂缺（UI 降级「—」）。此函数异步拉取
+ * 周期全量明细并回写 30days 缓存，不 await、不阻塞任何渲染流程；
+ * 失败静默（下次打开 popup 重试）。
+ *
+ * 注意：与 30days 会话缓存共用同一 Promise（getSessionTokenHubUsage('30days')
+ * 并发去重）——用户随后切到「近30天」tab 时直接复用本次请求，零额外请求。
+ */
+function prefetchTokenHub30DaysForEstimate() {
+  // 防重入：popup 生命周期内只补全一次
+  if (prefetchTokenHub30DaysForEstimate._started) return;
+  prefetchTokenHub30DaysForEstimate._started = true;
+
+  getSessionTokenHubUsage('30days')
+    .then(result => {
+      const filtered = window.TokenHubAggregator.tokenhubFilterByRange(result.items, '30days');
+      const aggregated = window.TokenHubAggregator.tokenhubAggregate(filtered);
+      const hourCurve = window.TokenHubAggregator.tokenhubAggregateHourly(filtered);
+      return setCache('tokenhub', '30days', {
+        items: result.items,
+        dayTotals: result.dayTotals,
+        isComplete: result.isComplete,
+        aggregated,
+        hourCurve
+      });
+    })
+    .catch(() => {
+      // 失败静默：重置标记，下次调用可重试
+      prefetchTokenHub30DaysForEstimate._started = false;
+    });
+}
+
+/**
  * 加载 TokenHub 配额卡片（每次打开 popup / 切换到 TokenHub 视图都重新请求，不缓存）
  *
  * 流程：
  *   1. 并行拉取额度接口（quota-summary）与近 30 天日均
- *      （若传入 usageResultPromise 则复用主流程数据，避免重复请求）
+ *      （若传入 usageResultPromise 则复用主流程数据，避免重复请求；
+ *      「今天」/「昨天」单日数据不传入——30 天日均走 storage 缓存/后台补全）
  *   2. tokenhub-quota.js buildTokenHubPlan 计算每日可用规划
  *   3. tokenhub-renderer.js renderTokenHubQuotaCard 渲染（含 dayTotals 周期汇总）
  *   4. 登录过期（401/403）时显示"去登录"按钮
  *   5. 同时返回 modeMap（modeCode → 模型名映射），供明细表格聚合使用
  *
- * @param {Promise<object>} [usageResultPromise] - 主流程的 usage 结果 Promise（可选复用）
+ * @param {Promise<object>} [usageResultPromise] - 主流程的 usage 结果 Promise
+ *   （可选复用；仅周期全量数据适用，单日数据传 null）
  * @returns {Promise<Map<string, string>|null>} modeMap（额度接口失败时返回 null）
  */
 async function loadTokenHubQuota(usageResultPromise, forceRefresh) {
@@ -764,9 +823,11 @@ function getQoderTodayCredits(aggregated) {
  */
 async function loadQuota() {
   if (currentView === 'tokenhub') {
-    // 传入会话缓存的 usage Promise：日均/小时曲线复用同一份数据，
-    // 避免切视图时 loadQuota 单独再发 usage 请求
-    return loadTokenHubQuota(getSessionTokenHubUsage());
+    // 传入会话缓存的 usage Promise（仅 7days/30days 等全量范围）：
+    // 日均/小时曲线复用同一份数据，避免切视图时 loadQuota 单独再发 usage 请求；
+    // 「今天」/「昨天」单日数据不适用 30 天日均，传 null 走缓存/后台补全链路
+    const fullRange = (currentRange === '7days' || currentRange === '30days') ? currentRange : null;
+    return loadTokenHubQuota(fullRange ? getSessionTokenHubUsage(fullRange) : null);
   }
   return loadQoderQuota();
 }
@@ -939,24 +1000,22 @@ async function loadQoderData(range) {
 }
 
 /**
- * TokenHub 视图数据加载
+ * TokenHub 视图数据加载（按时间范围按需加载）
  *
  * 流程：
  *   1. 入口递增 generation（作废旧加载的渲染资格）→ 显示 loading
- *   2. "今天"每次请求；其他面板先查缓存（缓存全量明细 + dayTotals）
- *   3. 经 background 拉取当前周期全量明细（cursor 分页循环在 worker 内执行）
- *   4. 并行拉取额度接口（不缓存，获取配额 + modeMap 模型名映射），
- *      并把主流程的 usage 结果 Promise 传给配额规划复用（避免重复全量请求）
+ *   2. 会话缓存按时间范围分 key（today/yesterday/7days/30days 各自缓存）：
+ *      命中直接渲染零请求；未命中只请求对应范围数据
+ *   3. 查询范围映射：「今天」「昨天」→ 明细接口 date 参数只拉当天明细
+ *      （单次请求、数据量小，无 50 页截断）；「近7天」「近30天」→ 周期
+ *      全量（一次请求覆盖多天，本地过滤）
+ *   4. 并行拉取额度接口（quota-summary，会话缓存复用），7days/30days 时
+ *      把主流程的 usage 结果 Promise 传给配额规划复用（避免重复全量请求）
  *   5. 本地按 chargedAt 过滤时间范围 → 聚合（modeMap 解析模型名）→ 渲染表格
  *   6. 渲染配额卡片（productivity 配额 + 每日可用规划 + dayTotals 周期汇总）
  *
  * 竞态处理：generation 比对忽略过期响应（见 tokenhubGeneration 注释）。
  * generation 只在本函数入口递增，配额规划内部的请求不影响主流程有效性。
- *
- * @param {string} range - 时间范围预设
- */
-/**
- * TokenHub 视图数据加载
  *
  * @param {string} range - 时间范围预设
  * @param {boolean} [forceRefresh=false] - true 时强制刷新（重试按钮），
@@ -975,7 +1034,8 @@ async function loadTokenHubData(range, forceRefresh) {
 
   // 会话缓存命中时跳过 loading（数据已就绪，直接渲染零等待）；
   // 未命中（首次/过期/强制刷新）显示 loading
-  if (forceRefresh || !tokenhubSessionCache.usagePromise || isTokenHubSessionCacheExpired(tokenhubSessionCache.usageTime)) {
+  const cachedEntry = tokenhubSessionCache.usageByRange[range];
+  if (forceRefresh || !cachedEntry || !cachedEntry.promise || isTokenHubSessionCacheExpired(cachedEntry.time)) {
     window.QoderRenderer.showLoading('加载中…');
     setButtonsDisabled(true);
   }
@@ -983,14 +1043,17 @@ async function loadTokenHubData(range, forceRefresh) {
   try {
     let items, dayTotals, isComplete;
 
-    // 会话缓存优先（popup 生命周期内，切换时间范围/视图零网络请求；
-    // 「今天」也复用——明细按周期全量返回，本地过滤即可）。
+    // 会话缓存按时间范围分 key（popup 生命周期内，切换时间范围/视图零网络
+    // 请求；today/yesterday → date 单日查询，7days/30days → 周期全量）。
     // storage 缓存（跨 popup 打开）作为兜底：会话缓存为空时先查 storage。
-    const sessionUsage = getSessionTokenHubUsage(forceRefresh);
+    const sessionUsage = getSessionTokenHubUsage(range, forceRefresh);
 
-    // 并行拉取额度接口（配额卡片 + modeMap 模型名映射，会话缓存复用），
-    // 并把 usage 结果 Promise 传给配额规划复用（避免重复全量请求）
-    const modeMapPromise = loadTokenHubQuota(sessionUsage, forceRefresh);
+    // 并行拉取额度接口（配额卡片 + modeMap 模型名映射，会话缓存复用）。
+    // 7days/30days 时把 usage 结果 Promise 传给配额规划复用（避免重复全量
+    // 请求）；today/yesterday 单日数据不适用 30 天日均，传 null 走缓存/
+    // 后台补全链路（预估首开降级「—」，异步补全后下次恢复）
+    const isFullRange = (range === '7days' || range === '30days');
+    const modeMapPromise = loadTokenHubQuota(isFullRange ? sessionUsage : null, forceRefresh);
 
     const result = await sessionUsage;
 
@@ -1007,7 +1070,8 @@ async function loadTokenHubData(range, forceRefresh) {
     // 等待额度接口返回 modeMap（配额卡片已由 loadTokenHubQuota 渲染）
     const modeMap = await modeMapPromise;
 
-    // 本地按时间范围过滤（chargedAt）
+    // 本地按时间范围过滤（chargedAt）——单日查询结果本身就是当天数据，
+    // 过滤为幂等操作（防御接口返回越界数据）；全量数据按范围裁剪
     const filteredItems = window.TokenHubAggregator.tokenhubFilterByRange(items, range);
     const filteredDayTotals = window.TokenHubAggregator.tokenhubFilterDayTotals(dayTotals, range);
 

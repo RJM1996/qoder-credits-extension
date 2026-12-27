@@ -23,6 +23,7 @@
 - 📊 按天聚合展示 TokenHub 积分用量：日期、模型类别、积分（consumeCredits 求和）、调用次数
 - 🏷️ **模型名称映射**：明细的 modeCode 通过额度接口 `productivity.modes` 映射为具体模型名（如 "Deepseek-v4.1-flash-1017"、"旗舰（Ultra）"），未命中回退 appName（如 "Codex"）
 - 📅 时间筛选（今天/昨天/近7天/近30天）复用现有交互，按 chargedAt 本地过滤
+- ⚡ **按时间范围按需加载**：「今天」「昨天」通过明细接口 `date` 参数只拉当天明细（单次请求、数据量小，无 50 页截断）；「近7天」「近30天」拉周期全量一次覆盖多天；会话缓存按时间范围分 key，切换零请求
 - 📈 汇总统计：总积分、总调用、日均积分、日均调用（TokenHub 无花费字段，花费列与花费汇总项自动隐藏）
 - 🎯 **本周期配额卡片**：已用 / 总量 / 剩余 / 使用率 + 进度条（使用率 ≥80% 转警示赭石色），数据取额度接口 `productivity` 的 used/total/remaining/percent
 - 🧮 **每日可用量规划**：基于额度接口 `cycle`（每月 23 号重置，优先取 dateTo 周期截止日）+ 近 30 天日均用量预估积分是否够用到重置日
@@ -50,6 +51,8 @@
 4. 选择本插件目录（`qoder-credits-extension/`）
 5. 登录 [qoder.com](https://qoder.com) 与 [token-hub.alibaba-inc.com](https://token-hub.alibaba-inc.com/bridge/usage/credits) 后，点击工具栏插件图标即可使用
 
+> 本修复新增了 `scripting` 权限（用于把同源请求桥按需注入 TokenHub 页面），更新代码后请在 `chrome://extensions` 点击本插件的「重新加载」，必要时按提示允许新权限。
+
 > 注意：manifest 变更（如新增 host_permissions / background service worker）后，需在 `chrome://extensions` 点击「重新加载」使新权限生效。
 
 ## 使用
@@ -67,25 +70,29 @@
 
 - 纯原生 JS + HTML + CSS，零外部依赖
 - Chrome Extension Manifest V3
-- Popup 模式 + Background Service Worker（TokenHub 跨域请求代理）
-- TokenHub 请求经 background service worker 执行（host_permissions 授权的 worker fetch 不受页面 CORS 限制），popup 通过 `chrome.runtime.sendMessage` 通信；Qoder 请求保持 popup 直接 fetch
+- Popup 模式 + Background Service Worker（TokenHub 请求编排与同源页面桥接）
+- TokenHub 请求由 popup 通过 `chrome.runtime.sendMessage` 交给 background service worker 编排分页，底层 HTTP 请求通过 `tokenhub-bridge.js` 桥接到 TokenHub 同源页面上下文执行（避免扩展后台跨站上下文缺失站点会话 Cookie 导致已登录仍误判「登录已过期」）；Qoder 请求保持 popup 直接 fetch
 
 ## 项目结构
 
 ```
 qoder-credits-extension/
 ├── manifest.json            # 插件清单（Manifest V3，含 background service worker）
-├── background.js            # Background Service Worker（TokenHub 请求代理，CORS 修复）
+├── background.js            # Background Service Worker（TokenHub 请求编排与页面桥接入口）
+├── tokenhub-bridge.js       # TokenHub 同源页面桥接传输（复用已有标签页或创建临时非激活标签页）
+├── tokenhub-content.js      # 按需注入 TokenHub 页面执行的同源接口请求桥（白名单校验）
 ├── popup.html               # popup 页面骨架（含视图切换 tab）
 ├── popup.js                 # 入口控制器（视图切换 + 数据加载分发 + background 通信 + generation 竞态保护）
 ├── api.js                   # Qoder API 请求与分页模块（含配额接口）
 ├── aggregator.js            # Qoder 数据聚合模块（按天聚合 + 日内小时曲线 aggregateHourly）
 ├── quota.js                 # Qoder 配额计算模块（重置日/每日可用规划/今日剩余预估 buildTodayEstimate）
 ├── renderer.js              # Qoder 渲染模块（表格+配额卡片+今日预估+公共状态）
-├── tokenhub-api.js          # TokenHub API 请求与分页模块（含额度接口，popup/worker 双环境兼容）
+├── tokenhub-api.js          # TokenHub API 请求与分页模块（含额度接口，popup/worker 双环境兼容；date 参数支持单日查询）
 ├── tokenhub-quota.js        # TokenHub 配额计算模块（周期重置日/每日可用规划/今日剩余预估/模型名映射）
 ├── tokenhub-aggregator.js   # TokenHub 数据聚合与时间过滤模块（含日内小时曲线 tokenhubAggregateHourly）
 ├── tokenhub-renderer.js     # TokenHub 渲染模块（表格+配额卡片+今日预估+dayTotals 汇总+模型视图渲染）
+├── verify-range-loading.js  # 按时间范围按需加载优化的 jsdom 验证脚本（node verify-range-loading.js）
+├── verify-tokenhub-bridge.js # TokenHub 同源页面桥接验证脚本（node verify-tokenhub-bridge.js）
 ├── styles.css               # 样式（极简黑白 + 品牌色点缀，方案 B）
 ├── icons/                   # 图标
 │   ├── icon16.png
@@ -129,14 +136,20 @@ GET https://qoder.com/api/v1/me/organization-shared-usages/big_model_credits
 
 ### TokenHub
 
-TokenHub 请求经 background service worker 代理执行（popup 直接跨域 POST 会被 CORS preflight 拦截）：
+TokenHub 请求经 background service worker 编排、再通过同源页面桥执行（popup 直接跨域 POST 会被 CORS preflight 拦截；background worker 直接跨站 fetch 可能因不携带站点会话 Cookie 而 302 跳 SSO）：
 
 ```
-popup.js ──chrome.runtime.sendMessage──▶ background.js ──fetch──▶ token-hub.alibaba-inc.com
-        ◀──{ok, data | error}──────────          （host_permissions 授权，不受页面 CORS 限制）
+popup.js ──sendMessage──▶ background.js ──sendMessage──▶ TokenHub 页面内 tokenhub-content.js ──同源 fetch──▶ TokenHub API
+        ◀──{ok, data | error}──────────          ◀──{status, contentType, text}──        （credentials: include）
 ```
 
-用量明细接口（background 内执行）：
+桥接页面选择规则：
+
+- 优先复用当前浏览器中已打开的 TokenHub 标签页（不关闭用户标签页），通过 `chrome.scripting.executeScript` 幂等注入 `tokenhub-content.js`
+- 没有可用 TokenHub 标签页时，自动创建一个 `active: false` 的临时标签页，并发请求共享，空闲 15 秒后自动关闭
+- 内容脚本仅响应本扩展请求，且严格限制两个 TokenHub 查询接口 URL、`POST` 方法与请求体大小
+
+用量明细接口（经桥接在 TokenHub 页面同源上下文执行）：
 
 ```
 POST https://token-hub.alibaba-inc.com/bridge/api/user/usage/analysis/details/query
@@ -150,14 +163,14 @@ Content-Type: application/json
 }
 ```
 
-- 自动携带 token-hub.alibaba-inc.com 登录态 cookie（`credentials: include`，background worker 中执行）
+- 自动携带 token-hub.alibaba-inc.com 登录态 cookie（`credentials: include`，在 TokenHub 同源页面上下文中执行）
 - 请求头补齐 `Accept-Language`，贴近真实浏览器请求
 - 响应 `data.items`（明细，含 `chargedAt` / `appName` / `packCode` / `consumeCredits`）、`data.dayTotals`（按天汇总）、`data.hasMore` / `data.nextCursor`（游标分页）
 - `hasMore && nextCursor` 时循环拉取全量，15s 超时保护，最大 50 页限制
-- 接口按周期返回全量明细，时间范围（今天/昨天/近7天/近30天）在本地按 `chargedAt` 过滤
+- **按时间范围按需加载**：`date` 字段传具体日期（如 `"2026-12-22"`）时接口只返回当天明细——「今天」「昨天」面板传对应日期（单次请求、无 50 页截断）；「近7天」「近30天」保持 `date: null` 拉周期全量（一次请求覆盖多天，本地按 `chargedAt` 过滤）
 - 401/403 或 `errorCode` 非 0 时提示登录过期并支持一键跳转 TokenHub 用量分析页重新登录
 
-额度接口（当前周期配额 + 模型名映射，background 内执行）：
+额度接口（当前周期配额 + 模型名映射，同样经同源页面桥执行）：
 
 ```
 POST https://token-hub.alibaba-inc.com/bridge/api/user/usage/credits/quota-summary
@@ -171,7 +184,8 @@ Content-Type: application/json
   - `used/total/remaining/percent` 渲染配额卡片（已用/总量/剩余/使用率 + 进度条）
   - `modes: [{ key, name, iconUrl }]` 提供 modeCode → 模型名映射（如 mode-7f5c… → "Deepseek-v4.1-flash-1017"），明细表格模型类别列优先显示映射名，未命中回退 appName
 - `data.exclusive`（专属额度分组）暂不展示
-- **会话级缓存**（popup 生命周期内）：usage 明细与 quota 额度各缓存请求 Promise（5 分钟时效），切换时间范围（今天/昨天/近7天/近30天）与视图（TokenHub↔Qoder↔模型）零网络请求、本地过滤即时渲染；手动点「重试」或登录过期后强制刷新；重新打开 popup 全量刷新（storage 缓存兜底冷启动）
+- **会话级缓存（按时间范围分 key）**（popup 生命周期内）：usage 明细按时间范围各自缓存请求 Promise（today/yesterday → date 单日查询，7days/30days → 周期全量；5 分钟时效），切换时间范围与视图（TokenHub↔Qoder↔模型）命中缓存零网络请求、本地过滤即时渲染；quota 额度单独缓存（不分范围）；手动点「重试」或登录过期后强制刷新；重新打开 popup 全量刷新（storage 缓存兜底冷启动）
+- **预估数据链路**（dailyAvg30/hourCurve）：优先读 30days storage 缓存（当天有效，旧数据现场重算 hourCurve）；「今天」/「昨天」首开无缓存时预估降级显示「—」，后台异步拉取周期全量补全缓存（不阻塞首屏，下次打开恢复预估）；quota-summary 的周期剩余不受影响
 - 结合 `cycle`（优先 `dateTo` 周期截止日，回退 `startDay` 规则）与近 30 天日均用量计算每日可用规划
 - 401/403 或 `errorCode` 非 0 时走登录过期处理
 
