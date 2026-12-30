@@ -191,6 +191,55 @@ async function main() {
   })()`);
   assert(qa('[data-role="bars"] .bar').length === 1, '周期今天才重置时只显示 1 根真实日期柱，不伪造周期外 0');
   assert(q('[data-role="verdictLine"]').title.includes('近 1 天日均'), '周期只有 1 天样本时提示如实写「近 1 天日均」');
+
+  // 今日额度与周期外推独立判定：今日超安全份额时不能因周期末预计结余多而显示「充裕」
+  const mkHeroCtx = (todayUsed, pastDaily) => {
+    const today = '2026-12-30';
+    const byDate = new Map();
+    for (let i = 6; i >= 1; i--) {
+      const d = new Date(2026, 11, 30 - i, 12);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      byDate.set(key, { date: key, models: [], totalCredits: pastDaily, totalCalls: 1 });
+    }
+    byDate.set(today, { date: today, models: [], totalCredits: todayUsed, totalCalls: 1 });
+    return { today, byDate, boundsFrom: '2026-12-23' };
+  };
+  const mkHeroSnap = (remaining, used, from, to) => ({
+    quotaData: {
+      cycle: { dateFrom: from || dateStrOffset(-7), dateTo: to || dateStrOffset(23), startDay: 23 },
+      productivity: { total: 26000, remaining, used, modes: [] }
+    }
+  });
+
+  const screenshotSnap = mkHeroSnap(26000 - 3803, 3803);
+  const screenshotDayTotals = [{ date: TODAY, credits: 1072, rowCount: 1 }];
+  for (let i = 1; i <= 6; i++) {
+    screenshotDayTotals.push({ date: dateStrOffset(-i), credits: 446, rowCount: 1 });
+  }
+  window.TokenHubCockpit.renderDashboard({
+    items: [], dayTotals: screenshotDayTotals,
+    isComplete: true, modeMap: new Map(), quotaData: screenshotSnap.quotaData
+  }, '7days');
+  assert(q('[data-role="pillText"]').textContent === '超支' && q('[data-role="heroNum"]').textContent === '0'
+    && q('[data-role="verdictLine"]').textContent.includes('预计余')
+    && !q('[data-role="verdictLine"]').textContent.includes('预计缺口'),
+    `今日可再用为 0 且超今日份额时胶囊显示超支，周期预计结余仍正常展示（实际胶囊 ${q('[data-role="pillText"]').textContent}，右侧 ${q('[data-role="verdictLine"]').textContent}）`);
+
+  const shotMetrics = window.TokenHubCockpit.computeHeroMetrics(screenshotSnap, mkHeroCtx(1072, 340.8));
+  assert(shotMetrics.safe < 0 && shotMetrics.projected > 0 && shotMetrics.tone === 'over' && shotMetrics.conclusion === '超支',
+    `今日超安全份额（safe=${shotMetrics.safe}）即使周期预计结余为正也判为超支（${shotMetrics.conclusion}）`);
+
+  const tightToday = window.TokenHubCockpit.computeHeroMetrics(
+    mkHeroSnap(20000, 6000), mkHeroCtx(780, 100)
+  );
+  assert(tightToday.safe > 0 && tightToday.safe / tightToday.share < 0.2 && tightToday.conclusion === '偏紧',
+    `今日剩余份额不足 20% 时判为偏紧（safe=${tightToday.safe}，share=${tightToday.share}）`);
+
+  const normalToday = window.TokenHubCockpit.computeHeroMetrics(
+    mkHeroSnap(22000, 4000), mkHeroCtx(300, 400)
+  );
+  assert(normalToday.tone === 'normal' && normalToday.conclusion === '充裕', '今日与周期均宽裕时判为充裕');
+
   await window.eval(`loadTokenHubDashboard(true)`);
   await sleep(50);
 

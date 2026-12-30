@@ -250,7 +250,14 @@
 
     const projected = r1(remaining - avg7 * daysAfter);
     const ratio = total > 0 ? projected / total : 0;
-    const tone = projected < 0 ? 'over' : (ratio < 0.15 ? 'tight' : 'normal');
+    // 状态同时考虑今日安全额度与周期末外推：
+    // 今日已用超过今日安全份额（safe < 0）或周期预计超支 -> 超支；
+    // 今日可用见底（safe 显示为 0）或今日剩余份额不足 20% 或周期结余偏紧 -> 偏紧。
+    const todayOver = todayUsed > share || remaining < 0;
+    const todayTight = safe <= 0 || (share > 0 && safe / share < 0.2);
+    const tone = (todayOver || projected < 0)
+      ? 'over'
+      : (todayTight || ratio < 0.15 ? 'tight' : 'normal');
     const conclusion = tone === 'over' ? '超支' : (tone === 'tight' ? '偏紧' : '充裕');
     const used = num(p.used) || Math.max(0, total - remaining);
     const totalCycleDays = Math.max(1, diffDaysStr(bounds.from, bounds.to) + 1);
@@ -299,12 +306,18 @@
     dom.pill.className = 'pill pill--' + (metrics.tone === 'normal' ? 'ok' : metrics.tone);
 
     const endLabel = mmSlashDd(metrics.bounds.to);
-    if (metrics.tone === 'over') {
+    if (metrics.projected < 0) {
       dom.verdictLine.innerHTML = '预计缺口 <b>' + f0(-metrics.projected) + '</b>';
     } else {
       dom.verdictLine.innerHTML = endLabel + ' 预计余 <b>' + f0(metrics.projected) + '</b>';
     }
-    dom.verdictLine.title = `按本周期近 ${metrics.avgDays} 天日均 ${f0(metrics.avg7)} 积分推算至 ${endLabel}（今天之后还有约 ${metrics.daysAfter} 个完整日）`;
+    const todayTip = metrics.todayUsed > metrics.share
+      ? `今日已用 ${f0(metrics.todayUsed)}，超今日安全份额 ${f0(metrics.todayUsed - metrics.share)} 积分；`
+      : '';
+    dom.pill.title = metrics.todayUsed > metrics.share
+      ? `今日已用超过今日安全份额（今日额度已超支）`
+      : (metrics.tone === 'tight' ? '今日可再用或周期末预计结余偏紧' : '今日与周期额度均充裕');
+    dom.verdictLine.title = `${todayTip}按本周期近 ${metrics.avgDays} 天日均 ${f0(metrics.avg7)} 积分推算至 ${endLabel}（今天之后还有约 ${metrics.daysAfter} 个完整日）`;
 
     const sharePct = metrics.share > 0
       ? Math.min(100, Math.max(metrics.todayUsed > 0 ? 1.5 : 0, metrics.todayUsed / metrics.share * 100))
