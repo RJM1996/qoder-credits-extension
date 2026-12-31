@@ -9,6 +9,7 @@
  *   2. 处理 cursor 游标分页：data.hasMore / data.nextCursor，循环拉全量
  *   3. 15s 超时保护（AbortController）
  *   4. 最大页数限制（防止无限分页）
+ *   4.1 单页瞬时失败（网络错误 / 5xx）最多重试 1 次；登录过期 / 4xx 不重试
  *   5. 登录过期（HTTP 401/403 或 errorCode 非 0）抛出带 status 标记的错误
  *   6. POST 调用 TokenHub 额度查询接口（quota-summary）
  *
@@ -30,6 +31,8 @@
  *   - background 中优先使用 self.TokenHubFetch（页面桥接请求函数），
  *     避免扩展后台跨站请求上下文缺失 TokenHub 会话 Cookie 导致误判登录过期
  *   - 每页 pageSize 提升到 100 以减少请求轮次
+ *   - 未确认服务端单页上限前不继续抬高 pageSize（保持 100），避免服务端
+ *     截断 / 拒绝导致数据不完整或报错
  *   - 请求头补齐 Accept-Language，贴近真实浏览器请求，降低网关/WAF 拦截概率
  * ============================================================
  */
@@ -45,6 +48,15 @@ const TOKENHUB_LOGIN_URL = 'https://token-hub.alibaba-inc.com/bridge/usage/credi
 
 /** 每页条数（接口默认 20，提升到 100 减少轮次） */
 const TOKENHUB_PAGE_SIZE = 100;
+
+/**
+ * 单页请求瞬时失败（网络错误 / 5xx）时的最大重试次数
+ * 登录过期、4xx、超时取消不重试，避免放大鉴权错误或拖长超时。
+ */
+const TOKENHUB_PAGE_RETRY_LIMIT = 1;
+
+/** 单页瞬时失败重试前的退避时间（毫秒） */
+const TOKENHUB_PAGE_RETRY_DELAY_MS = 300;
 
 /** 最大分页数限制 */
 const TOKENHUB_MAX_PAGES = 50;
@@ -183,7 +195,10 @@ async function tokenhubFetchPage(cursor, signal, date) {
       throw new Error('请求超时或已取消，请重试');
     }
     if (err instanceof TypeError) {
-      throw new Error('网络连接失败，请检查网络后重试');
+      const netErr = new Error('网络连接失败，请检查网络后重试');
+      // 标记为可重试（瞬时网络抖动），由 tokenhubFetchPageWithRetry 统一处理
+      netErr.retryable = true;
+      throw netErr;
     }
     throw err;
   }
@@ -198,6 +213,8 @@ async function tokenhubFetchPage(cursor, signal, date) {
     const err = new Error(tokenhubMapHttpError(resp.status));
     // 标记状态码，供 popup 判断是否显示"去登录"按钮
     err.status = resp.status;
+    // 仅 5xx 视为瞬时服务端错误可重试；401/403/429 等直接抛出
+    err.retryable = resp.status >= 500;
     throw err;
   }
 
@@ -222,6 +239,74 @@ async function tokenhubFetchPage(cursor, signal, date) {
   }
 
   return json.data;
+}
+
+/**
+ * 判断单页请求错误是否值得重试（仅瞬时网络错误与 5xx）
+ *
+ * 登录过期（loginExpired / 401 / 403）、限流（429）、超时取消等一律不重试。
+ *
+ * @param {Error} err - 单页请求抛出的错误
+ * @returns {boolean} true 表示可重试
+ */
+function tokenhubIsRetryablePageError(err) {
+  if (!err || err.loginExpired) return false;
+  if (err.retryable === true) return true;
+  const status = Number(err.status);
+  return !isNaN(status) && status >= 500;
+}
+
+/**
+ * 可被 AbortSignal 中断的延迟（重试退避）
+ *
+ * @param {number} ms - 延迟毫秒数
+ * @param {AbortSignal} signal - 取消信号
+ * @returns {Promise<void>}
+ */
+function tokenhubDelay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) {
+      reject(new Error('请求超时或已取消，请重试'));
+      return;
+    }
+    let timer = null;
+    function onAbort() {
+      if (timer) clearTimeout(timer);
+      reject(new Error('请求超时或已取消，请重试'));
+    }
+    timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * 拉取单页（带瞬时失败重试）
+ *
+ * 仅对网络错误 / 5xx 重试，最多 TOKENHUB_PAGE_RETRY_LIMIT 次；
+ * 重试复用同一页的 15s 超时预算（由调用方计时），超时/取消后不再重试。
+ *
+ * @param {string|null} cursor - 游标
+ * @param {AbortSignal} signal - 取消信号
+ * @param {string|null} date - 查询日期
+ * @returns {Promise<object>} 响应 JSON 的 data 字段
+ */
+async function tokenhubFetchPageWithRetry(cursor, signal, date) {
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await tokenhubFetchPage(cursor, signal, date);
+    } catch (err) {
+      const canRetry = attempt < TOKENHUB_PAGE_RETRY_LIMIT
+        && !(signal && signal.aborted)
+        && tokenhubIsRetryablePageError(err);
+      if (!canRetry) throw err;
+      attempt++;
+      await tokenhubDelay(TOKENHUB_PAGE_RETRY_DELAY_MS, signal);
+    }
+  }
 }
 
 /**
@@ -277,7 +362,7 @@ async function fetchTokenHubUsage(onProgress, externalSignal, date) {
         internalController.abort();
       }, TOKENHUB_REQUEST_TIMEOUT_MS);
 
-      const data = await tokenhubFetchPage(cursor, internalController.signal, date);
+      const data = await tokenhubFetchPageWithRetry(cursor, internalController.signal, date);
 
       clearTimeout(timeoutHandle);
       timeoutHandle = null;
@@ -430,6 +515,9 @@ TOKENHUB_GLOBAL.TokenHubAPI = {
   tokenhubIsLoginRedirect,
   tokenhubLoginExpiredError,
   TOKENHUB_LOGIN_URL,
+  TOKENHUB_PAGE_SIZE,
   TOKENHUB_MAX_PAGES,
+  TOKENHUB_PAGE_RETRY_LIMIT,
+  TOKENHUB_PAGE_RETRY_DELAY_MS,
   TOKENHUB_REQUEST_TIMEOUT_MS
 };
