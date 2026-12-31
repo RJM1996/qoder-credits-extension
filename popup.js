@@ -68,6 +68,31 @@ let tokenhubRange = '7days';
 /** TokenHub 驾驶舱最近一次成功快照（用于缓存恢复与范围本地切换） */
 let tokenhubDashboardSnapshot = null;
 let tokenhubDashboardInFlight = null;
+let tokenhubDashboardInFlightForced = false;
+let tokenhubDashboardInFlightGeneration = 0;
+
+/**
+ * TokenHub 驾驶舱跨 popup 打开的快照缓存（chrome.storage.local）
+ *
+ * 背景：popup 每次打开都是全新 JS 上下文，内存快照会丢失，首屏必须等待
+ * tokenhub-usage 周期全量 + quota-summary 网络返回（数秒）。
+ *
+ * 策略（stale-while-revalidate）：
+ *   - 成功快照写入版本化 key（含 receivedAt），重新打开 popup 时优先读取并
+ *     立即渲染，同时照常发起后台刷新；刷新成功后更新快照与存储。
+ *   - 强制刷新（刷新按钮 / 重试）绕过缓存读取，直接用最新网络结果并写缓存。
+ *   - 后台刷新失败沿用 TokenHubCockpit.showError(err, cachedSnapshot) 语义：
+ *     保留缓存展示，401/403 仍提示登录失效。
+ *   - 写入配额满时仅清理旧版本 dashboard key 后重试一次；缓存超过 4MB 时降级
+ *     为轻量字段（去掉明细 items，仅保留日汇总与配额）或跳过持久化。
+ *   - 不触碰 Qoder 的 cache_qoder_* 与现有 cache_tokenhub_* 聚合缓存。
+ */
+const TOKENHUB_DASHBOARD_CACHE_KEY = 'cache_tokenhub_dashboard_v1';
+const TOKENHUB_DASHBOARD_CACHE_VERSION = 1;
+const TOKENHUB_DASHBOARD_CACHE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** dashboard 缓存写入序号：用于丢弃已被更新写入取代的旧写入 */
+let tokenhubCacheWriteSeq = 0;
 
 /**
  * 调用 background 执行 TokenHub 请求
@@ -146,11 +171,11 @@ function isLatestTokenHubGeneration(generation) {
  *   - quota 单独缓存（不分范围，quota-summary 与时间范围无关）
  *   - 时效 5 分钟（popup 生命周期内自动过期重新请求，平衡数据新鲜度与速度）
  *   - 失效时机：手动点「重试」/ 登录过期错误（invalidateTokenHubSessionCache）
- *   - 纯缓存不后台刷新（stale-while-revalidate 会引入渲染竞态，简单可靠优先；
- *     重新打开 popup 即全量刷新）
+ *   - 会话缓存本身不做后台刷新；跨 popup 打开的 stale-while-revalidate 由
+ *     loadTokenHubDashboard 的持久化快照缓存（cache_tokenhub_dashboard_v1）负责
  *
- * 注意：与 chrome.storage.local 缓存（跨 popup 打开、按 range 隔离）互补——
- * storage 缓存解决「重新打开 popup」的冷启动，会话缓存解决「popup 内切换」。
+ * 注意：与会话缓存互补——storage 持久化快照解决「重新打开 popup」的冷启动首屏，
+ * 会话缓存解决「popup 内切换」的零请求复用。
  */
 const TOKENHUB_SESSION_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -235,6 +260,249 @@ function invalidateTokenHubSessionCache() {
   tokenhubSessionCache.usageByRange = {};
   tokenhubSessionCache.quotaPromise = null;
   tokenhubSessionCache.quotaTime = 0;
+}
+
+/**
+ * 判断 key 是否属于 TokenHub 驾驶舱缓存（含旧版本 / 无版本旧 key）
+ * 仅用于清理旧版 dashboard 缓存，不匹配 cache_tokenhub_<range>_* 聚合缓存
+ *
+ * @param {string} key
+ * @returns {boolean}
+ */
+function isTokenHubDashboardCacheKey(key) {
+  return typeof key === 'string' && /^cache_tokenhub_dashboard(?:_v\d+)?$/.test(key);
+}
+
+/**
+ * 估算 JSON 序列化后的 UTF-8 字节数（用于 4MB 持久化上限判断）
+ *
+ * @param {*} value
+ * @returns {number} 字节数；无法序列化时返回 Infinity
+ */
+function jsonByteLength(value) {
+  let json;
+  try {
+    json = JSON.stringify(value);
+  } catch (_) {
+    return Infinity;
+  }
+  if (typeof json !== 'string') return Infinity;
+  let bytes = 0;
+  for (let i = 0; i < json.length; i++) {
+    const code = json.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xD800 && code <= 0xDBFF) {
+      bytes += 4;
+      i++; // 代理对（如 emoji）按 4 字节计
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+/**
+ * 序列化驾驶舱快照为可持久化结构
+ *
+ * 注意：modeMap 是 Map，chrome.storage 序列化后会丢失，必须显式转为
+ * [key, name] 数组，读取时再还原为 Map（避免模型名全部退化回 appName）。
+ *
+ * @param {object} snapshot - 驾驶舱快照
+ * @param {{light?: boolean}} [options] - light=true 时丢弃明细 items（降级轻量字段）
+ * @returns {object}
+ */
+function serializeTokenHubDashboardSnapshot(snapshot, options) {
+  const light = !!(options && options.light);
+  const snap = snapshot || {};
+  let modeMapEntries = [];
+  if (snap.modeMap && typeof snap.modeMap.forEach === 'function') {
+    snap.modeMap.forEach((value, key) => {
+      if (key !== undefined && key !== null && value !== undefined && value !== null) {
+        modeMapEntries.push([String(key), String(value)]);
+      }
+    });
+  } else if (Array.isArray(snap.modeMapEntries)) {
+    modeMapEntries = snap.modeMapEntries;
+  }
+  const receivedAt = Number(snap.receivedAt) || Date.now();
+  return {
+    version: TOKENHUB_DASHBOARD_CACHE_VERSION,
+    receivedAt,
+    savedAt: Date.now(),
+    snapshot: {
+      items: light ? [] : (Array.isArray(snap.items) ? snap.items : []),
+      dayTotals: Array.isArray(snap.dayTotals) ? snap.dayTotals : [],
+      isComplete: snap.isComplete !== false,
+      quotaData: snap.quotaData || null,
+      modeMapEntries,
+      receivedAt,
+      lightweight: light || undefined
+    }
+  };
+}
+
+/**
+ * 反序列化并校验持久化驾驶舱缓存
+ *
+ * @param {*} raw - chrome.storage.local 读出的值
+ * @returns {object|null} 合法快照返回对象，否则 null（按无缓存处理）
+ */
+function parseTokenHubDashboardCache(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.version !== TOKENHUB_DASHBOARD_CACHE_VERSION) return null;
+  const snap = raw.snapshot;
+  if (!snap || typeof snap !== 'object') return null;
+  if (!Array.isArray(snap.items) || !Array.isArray(snap.dayTotals)) return null;
+  if (!snap.quotaData || typeof snap.quotaData !== 'object') return null;
+
+  const modeMap = new Map();
+  const entries = Array.isArray(snap.modeMapEntries) ? snap.modeMapEntries : [];
+  for (const entry of entries) {
+    if (Array.isArray(entry) && entry.length >= 2 && entry[0] !== undefined && entry[1] !== undefined) {
+      modeMap.set(String(entry[0]), String(entry[1]));
+    }
+  }
+
+  return {
+    items: snap.items,
+    dayTotals: snap.dayTotals,
+    isComplete: snap.isComplete !== false,
+    quotaData: snap.quotaData,
+    modeMap,
+    receivedAt: Number(raw.receivedAt) || Number(snap.receivedAt) || Number(raw.savedAt) || 0
+  };
+}
+
+/**
+ * 读取持久化驾驶舱缓存（任何异常都按无缓存降级，不阻断加载）
+ *
+ * @returns {Promise<object|null>}
+ */
+function readTokenHubDashboardCache() {
+  return new Promise(resolve => {
+    try {
+      if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local ||
+          typeof chrome.storage.local.get !== 'function') {
+        resolve(null);
+        return;
+      }
+      chrome.storage.local.get(TOKENHUB_DASHBOARD_CACHE_KEY, result => {
+        try {
+          if (chrome.runtime && chrome.runtime.lastError) {
+            resolve(null);
+            return;
+          }
+          const raw = result && typeof result === 'object' ? result[TOKENHUB_DASHBOARD_CACHE_KEY] : null;
+          resolve(parseTokenHubDashboardCache(raw));
+        } catch (_) {
+          resolve(null);
+        }
+      });
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * 清理旧版本 / 无版本 TokenHub dashboard 缓存 key
+ * 绝不删除当前版本 key、Qoder 缓存或 TokenHub 聚合缓存。
+ *
+ * @returns {Promise<boolean>} 是否执行了删除
+ */
+function cleanupLegacyDashboardCacheKeys() {
+  return new Promise(resolve => {
+    try {
+      if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local ||
+          typeof chrome.storage.local.get !== 'function' || typeof chrome.storage.local.remove !== 'function') {
+        resolve(false);
+        return;
+      }
+      chrome.storage.local.get(null, all => {
+        try {
+          if (chrome.runtime && chrome.runtime.lastError) {
+            resolve(false);
+            return;
+          }
+          const keys = Object.keys(all || {}).filter(k =>
+            isTokenHubDashboardCacheKey(k) && k !== TOKENHUB_DASHBOARD_CACHE_KEY);
+          if (!keys.length) {
+            resolve(false);
+            return;
+          }
+          chrome.storage.local.remove(keys, () => resolve(true));
+        } catch (_) {
+          resolve(false);
+        }
+      });
+    } catch (_) {
+      resolve(false);
+    }
+  });
+}
+
+/**
+ * 写 storage.local：首次失败（常见为配额满）时清理旧版本 dashboard 缓存后重试一次
+ *
+ * @param {object} obj
+ * @returns {Promise<boolean>} 最终是否写入成功
+ */
+function setStorageLocalWithDashboardQuotaRetry(obj, canWrite) {
+  const allowed = typeof canWrite === 'function' ? canWrite : () => true;
+  const attempt = () => new Promise(resolve => {
+    if (!allowed()) {
+      resolve(false);
+      return;
+    }
+    try {
+      chrome.storage.local.set(obj, () => {
+        resolve(!(chrome.runtime && chrome.runtime.lastError));
+      });
+    } catch (_) {
+      resolve(false);
+    }
+  });
+  return attempt().then(ok => {
+    if (ok) return true;
+    return cleanupLegacyDashboardCacheKeys().then(() => attempt());
+  });
+}
+
+/**
+ * 持久化驾驶舱快照（>4MB 时降级轻量字段，仍超限则跳过；任何失败不抛错）
+ *
+ * @param {object} snapshot
+ * @param {number} [generation] - 快照所属加载代数，过期写入直接丢弃
+ * @returns {Promise<boolean>}
+ */
+function persistTokenHubDashboardSnapshot(snapshot, generation) {
+  if (!snapshot) return Promise.resolve(false);
+  const writeSeq = ++tokenhubCacheWriteSeq;
+  const stillCurrent = () =>
+    writeSeq === tokenhubCacheWriteSeq &&
+    (generation === undefined || isLatestTokenHubGeneration(generation));
+
+  const run = async () => {
+    try {
+      if (!stillCurrent()) return false;
+      let payload = serializeTokenHubDashboardSnapshot(snapshot, { light: false });
+      if (!(jsonByteLength(payload) <= TOKENHUB_DASHBOARD_CACHE_MAX_BYTES)) {
+        // 超大缓存降级为轻量字段（去掉明细 items，保留日汇总、配额与模型映射）
+        payload = serializeTokenHubDashboardSnapshot(snapshot, { light: true });
+        if (!(jsonByteLength(payload) <= TOKENHUB_DASHBOARD_CACHE_MAX_BYTES)) return false;
+      }
+      if (!stillCurrent()) return false;
+      const obj = {};
+      obj[TOKENHUB_DASHBOARD_CACHE_KEY] = payload;
+      return await setStorageLocalWithDashboardQuotaRetry(obj, stillCurrent);
+    } catch (_) {
+      return false;
+    }
+  };
+  return run();
 }
 
 /** DOM 元素引用 */
@@ -323,10 +591,13 @@ async function setCache(view, range, data) {
         resolve(true);
         return;
       }
-      // 配额满时清理旧版 TokenHub storage 大缓存（新驾驶舱仅用会话内缓存）后重试一次
+      // 配额满时清理旧版 TokenHub storage 大缓存后重试一次
+      // 保留当前版本驾驶舱持久化缓存（旧版本 dashboard key 仍可被清理），
+      // 不触碰 Qoder 的 cache_qoder_* 缓存
       chrome.storage.local.get(null, all => {
         const keys = Object.keys(all || {});
-        const staleKeys = keys.filter(k => k.indexOf('cache_tokenhub_') === 0 && k !== key);
+        const staleKeys = keys.filter(k =>
+          k.indexOf('cache_tokenhub_') === 0 && k !== key && k !== TOKENHUB_DASHBOARD_CACHE_KEY);
         if (!staleKeys.length) {
           resolve(false);
           return;
@@ -1044,65 +1315,112 @@ async function loadQoderData(range) {
 }
 
 /**
- * TokenHub 视图数据加载（按时间范围按需加载）
+ * 由网络结果构造驾驶舱快照
+ *
+ * @param {{items?: Array, dayTotals?: Array, isComplete?: boolean}} result - usage 数据
+ * @param {object} quotaData - quota-summary 数据
+ * @returns {object}
+ */
+function buildTokenHubDashboardSnapshot(result, quotaData) {
+  return {
+    items: Array.isArray(result && result.items) ? result.items : [],
+    dayTotals: Array.isArray(result && result.dayTotals) ? result.dayTotals : [],
+    isComplete: !result || result.isComplete !== false,
+    quotaData: quotaData || null,
+    modeMap: window.TokenHubQuota.buildModeNameMap(quotaData),
+    receivedAt: Date.now()
+  };
+}
+
+/**
+ * TokenHub 驾驶舱加载（stale-while-revalidate）
  *
  * 流程：
- *   1. 入口递增 generation（作废旧加载的渲染资格）→ 显示 loading
- *   2. 会话缓存按时间范围分 key（today/yesterday/7days/30days 各自缓存）：
- *      命中直接渲染零请求；未命中只请求对应范围数据
- *   3. 查询范围映射：「今天」「昨天」→ 明细接口 date 参数只拉当天明细
- *      （单次请求、数据量小，无 50 页截断）；「近7天」「近30天」→ 周期
- *      全量（一次请求覆盖多天，本地过滤）
- *   4. 并行拉取额度接口（quota-summary，会话缓存复用），7days/30days 时
- *      把主流程的 usage 结果 Promise 传给配额规划复用（避免重复全量请求）
- *   5. 本地按 chargedAt 过滤时间范围 → 聚合（modeMap 解析模型名）→ 渲染表格
- *   6. 渲染配额卡片（productivity 配额 + 每日可用规划 + dayTotals 周期汇总）
+ *   1. 入口递增 generation（作废旧加载/旧缓存读的渲染资格）
+ *   2. 非强制刷新：立即并行发起网络刷新（usage 周期全量 + quota-summary），
+ *      同时读取 chrome.storage.local 持久化快照；命中则立即 renderDashboard
+ *      并 setLoading(false)，首屏不等待网络（有缓存时不显示 loading）
+ *   3. 强制刷新（刷新按钮/重试）：绕过缓存读取，清空会话缓存重新请求
+ *   4. 网络成功：更新内存快照、渲染界面（当前视图为 TokenHub 时）并写回
+ *      版本化缓存（>4MB 降级轻量字段或跳过；写失败不影响功能）
+ *   5. 网络失败：若仍有快照（内存或刚恢复的缓存）则调用
+ *      TokenHubCockpit.showError(err, cachedSnapshot) 保留展示；401/403 仍提示登录
  *
  * 竞态处理：generation 比对忽略过期响应（见 tokenhubGeneration 注释）。
- * generation 只在本函数入口递增，配额规划内部的请求不影响主流程有效性。
+ * 缓存读返回时 generation 已变（被强制刷新/新加载取代）或已有更新快照则丢弃；
+ * 强制刷新会取代在途普通刷新，但连续强制刷新复用同一在途请求避免并发重复请求。
  *
- * @param {string} range - 时间范围预设
  * @param {boolean} [forceRefresh=false] - true 时强制刷新（重试按钮），
- *   失效会话缓存重新请求
+ *   绕过持久化缓存与失效会话缓存重新请求
+ * @returns {Promise<object|null>} 最新内存快照（失败或被取代返回 null）
  */
 async function loadTokenHubDashboard(forceRefresh) {
-  if (tokenhubDashboardInFlight) return tokenhubDashboardInFlight;
-
-  // 已有本 popup 会话快照：切换视图或重开加载直接复用，刷新按钮可强制重拉
-  if (!forceRefresh && tokenhubDashboardSnapshot) {
-    window.TokenHubCockpit.renderDashboard(tokenhubDashboardSnapshot, tokenhubRange);
-    window.TokenHubCockpit.setLoading(false);
-    return tokenhubDashboardSnapshot;
+  // 非强制刷新：已有刷新在途直接复用（并发去重）；内存快照直接渲染（切换视图零请求）
+  if (!forceRefresh) {
+    if (tokenhubDashboardInFlight) return tokenhubDashboardInFlight;
+    if (tokenhubDashboardSnapshot) {
+      window.TokenHubCockpit.renderDashboard(tokenhubDashboardSnapshot, tokenhubRange);
+      window.TokenHubCockpit.setLoading(false);
+      return tokenhubDashboardSnapshot;
+    }
+  } else if (tokenhubDashboardInFlight && tokenhubDashboardInFlightForced &&
+             tokenhubDashboardInFlightGeneration === tokenhubGeneration) {
+    // 已有进行中的强制刷新：复用该次请求，避免双击刷新产生并发请求
+    return tokenhubDashboardInFlight;
   }
 
   const generation = ++tokenhubGeneration;
   const task = (async () => {
-    window.TokenHubCockpit.setLoading(true);
-    try {
-      if (forceRefresh) invalidateTokenHubSessionCache();
+    // 强制刷新：进入加载态（有快照时仅刷新按钮转圈；无快照时显示 loading），
+    // 并绕过持久化缓存读取，直接用最新网络结果
+    if (forceRefresh) {
+      window.TokenHubCockpit.setLoading(true);
+    }
+    if (forceRefresh) invalidateTokenHubSessionCache();
 
-      // 驾驶舱默认拉一次周期全量明细（近7天/近14天/本周期本地过滤，零重复请求）
-      // 并行拉取 quota-summary 获取配额、周期日期与模型名映射
-      const usagePromise = getSessionTokenHubUsage('7days', forceRefresh);
-      const quotaPromise = getSessionTokenHubQuota(forceRefresh);
-      const [result, quotaData] = await Promise.all([usagePromise, quotaPromise]);
-
+    // 立即发起后台刷新（不等待缓存读取，保证有缓存时首屏不被网络阻塞）
+    // 驾驶舱默认拉一次周期全量明细（近7天/近14天/本周期本地过滤，零重复请求）
+    // 并行拉取 quota-summary 获取配额、周期日期与模型名映射
+    const usagePromise = getSessionTokenHubUsage('7days', forceRefresh);
+    const quotaPromise = getSessionTokenHubQuota(forceRefresh);
+    const networkPromise = Promise.all([usagePromise, quotaPromise]).then(([result, quotaData]) => {
       if (!isLatestTokenHubGeneration(generation)) return null;
+      return buildTokenHubDashboardSnapshot(result, quotaData);
+    });
 
-      const modeMap = window.TokenHubQuota.buildModeNameMap(quotaData);
-      const snapshot = {
-        items: Array.isArray(result.items) ? result.items : [],
-        dayTotals: Array.isArray(result.dayTotals) ? result.dayTotals : [],
-        isComplete: result.isComplete !== false,
-        quotaData,
-        modeMap,
-        receivedAt: Date.now()
-      };
+    if (!forceRefresh) {
+      // 优先读取持久化缓存：命中立即渲染并隐藏 loading（stale-while-revalidate），
+      // 网络请求已并行发出，不阻塞首屏
+      const cacheReadPromise = readTokenHubDashboardCache().then(cached => {
+        // 缓存读返回时已被强制刷新 / 新加载取代，或已有更新快照：丢弃旧缓存
+        if (!isLatestTokenHubGeneration(generation)) return;
+        if (!cached || tokenhubDashboardSnapshot) return;
+        tokenhubDashboardSnapshot = cached;
+        if (currentView === 'tokenhub') {
+          window.TokenHubCockpit.renderDashboard(cached, tokenhubRange);
+          window.TokenHubCockpit.setLoading(false);
+        }
+      });
+      // 仅等待本地缓存读取（通常亚毫秒级）来决定是否展示 loading；网络结果仍异步到达
+      await cacheReadPromise;
+      if (!isLatestTokenHubGeneration(generation)) return null;
+    }
+
+    // 无缓存可展示（或强制刷新）时显示 loading；有缓存已渲染则不显示
+    if (!tokenhubDashboardSnapshot && currentView === 'tokenhub') {
+      window.TokenHubCockpit.setLoading(true);
+    }
+
+    try {
+      const snapshot = await networkPromise;
+      if (!isLatestTokenHubGeneration(generation) || !snapshot) return null;
+
       tokenhubDashboardSnapshot = snapshot;
 
       // 同步预热「模型」tab 数据，切过去可直接显示
-      const modes = (quotaData.productivity && Array.isArray(quotaData.productivity.modes))
-        ? quotaData.productivity.modes
+      const modes = (snapshot.quotaData && snapshot.quotaData.productivity &&
+        Array.isArray(snapshot.quotaData.productivity.modes))
+        ? snapshot.quotaData.productivity.modes
         : [];
       if (modes.length > 0) {
         modelViewState.loaded = true;
@@ -1111,11 +1429,16 @@ async function loadTokenHubDashboard(forceRefresh) {
 
       if (currentView === 'tokenhub') {
         window.TokenHubCockpit.renderDashboard(snapshot, tokenhubRange);
+        window.TokenHubCockpit.setLoading(false);
       }
+
+      // 后台刷新成功：更新持久化缓存（失败不破坏功能；过期代数写入会被丢弃）
+      await persistTokenHubDashboardSnapshot(snapshot, generation);
       return snapshot;
     } catch (err) {
       if (isAuthError(err) || err.loginExpired) invalidateTokenHubSessionCache();
       if (isLatestTokenHubGeneration(generation) && currentView === 'tokenhub') {
+        // 保留缓存快照展示（401/403 由 showError 提示登录失效）
         window.TokenHubCockpit.showError(err, tokenhubDashboardSnapshot);
       }
       return null;
@@ -1127,10 +1450,20 @@ async function loadTokenHubDashboard(forceRefresh) {
   })();
 
   tokenhubDashboardInFlight = task;
+  tokenhubDashboardInFlightForced = !!forceRefresh;
+  tokenhubDashboardInFlightGeneration = generation;
   task.then(() => {
-    if (tokenhubDashboardInFlight === task) tokenhubDashboardInFlight = null;
+    if (tokenhubDashboardInFlight === task) {
+      tokenhubDashboardInFlight = null;
+      tokenhubDashboardInFlightForced = false;
+      tokenhubDashboardInFlightGeneration = 0;
+    }
   }, () => {
-    if (tokenhubDashboardInFlight === task) tokenhubDashboardInFlight = null;
+    if (tokenhubDashboardInFlight === task) {
+      tokenhubDashboardInFlight = null;
+      tokenhubDashboardInFlightForced = false;
+      tokenhubDashboardInFlightGeneration = 0;
+    }
   });
   return task;
 }

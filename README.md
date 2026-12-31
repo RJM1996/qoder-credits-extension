@@ -95,6 +95,7 @@ qoder-credits-extension/
 ├── tokenhub-cockpit.css     # TokenHub 余量驾驶舱样式（无白边磨砂材质、胶囊分段控件、600×500 布局）
 ├── unified-glass.css        # 三视图统一玻璃顶栏 + Qoder/模型视图玻璃面板与控件样式
 ├── verify-range-loading.js  # TokenHub 余量驾驶舱加载与交互的 jsdom 回归脚本（node verify-range-loading.js）
+├── verify-dashboard-cache.js # TokenHub 驾驶舱跨打开持久化缓存（stale-while-revalidate）jsdom 验证脚本（node verify-dashboard-cache.js）
 ├── verify-tokenhub-bridge.js # TokenHub 同源页面桥接验证脚本（node verify-tokenhub-bridge.js）
 ├── verify-unified-glass-ui.js # 三视图积分取整、视图互斥与玻璃 DOM 结构 jsdom 回归脚本
 ├── styles.css               # 基础布局与通用组件样式（三视图玻璃样式由 tokenhub-cockpit.css / unified-glass.css 覆盖）
@@ -190,7 +191,7 @@ Content-Type: application/json
   - `used/total/remaining/percent` 渲染配额卡片（已用/总量/剩余/使用率 + 进度条）
   - `modes: [{ key, name, iconUrl }]` 提供 modeCode → 模型名映射（如 mode-7f5c… → "Deepseek-v4.1-flash-1017"），明细表格模型类别列优先显示映射名，未命中回退 appName
 - `data.exclusive`（专属额度分组）暂不展示
-- **会话内快照与本地过滤**（popup 生命周期内）：TokenHub 驾驶舱首载并行拉取一次周期全量明细（`date: null`）与 `quota-summary`，缓存最近成功快照（额度会话缓存 5 分钟 TTL）；近7天 / 近14天 / 本周期及视图来回切换均本地即时渲染、零额外请求；点击顶部「刷新」或「重试」强制重拉并清空会话缓存；storage 大缓存写入遇配额满时自动清理旧版 TokenHub 缓存重试
+- **跨打开快照缓存 + 会话内快照**：TokenHub 驾驶舱成功快照会持久化到 `chrome.storage.local` 的版本化 key `cache_tokenhub_dashboard_v1`（含 `receivedAt`、`modeMapEntries`）；重新打开 popup 时优先读取缓存并立即渲染（命中缓存不显示 loading），同时后台发起 usage 周期全量（`date: null`）+ `quota-summary` 刷新（stale-while-revalidate），刷新成功后更新界面与缓存；网络慢于 1 秒也不阻塞首屏。后台刷新失败沿用 `showError(err, cachedSnapshot)` 保留缓存展示，401/403 仍提示登录失效。点击顶部「刷新」或「重试」强制刷新：绕过缓存读取、清空 5 分钟 TTL 会话缓存并用最新结果重写缓存。缓存写入配额满时仅清理旧版本/无版本 dashboard key 后重试一次（不触碰 `cache_qoder_*` 与现有 `cache_tokenhub_*` 聚合缓存）；快照超过 4MB 时降级为轻量字段（去掉明细 `items`，保留日汇总/配额/模型映射）或跳过持久化，写入失败不影响功能。popup 生命周期内近7天 / 近14天 / 本周期及视图来回切换仍本地即时渲染、零额外请求
 - **今日与重置日计算**：今日安全份额 = `(周期剩余 + 今日已用) ÷ 到周期截止日含今天天数`，今日可再用 = 份额 − 今日已用；「MM/DD 预计余」按本周期已过近 7 个日历日的实际日均（周期刚重置不足 7 天时按实际天数，悬停提示写明样本数）外推到周期截止日，非自然月月底
 - **周期时间进度**：`（今天 − dateFrom + 1）÷（dateTo − dateFrom + 1）`，含今天口径，刻度位置与悬停百分比一致
 - 401/403 或 `loginExpired` 时失效会话缓存；已有成功快照时保留缓存视图并提示重新登录
