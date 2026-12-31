@@ -151,7 +151,7 @@ popup.js ──sendMessage──▶ background.js ──sendMessage──▶ Tok
 
 桥接页面选择规则：
 
-- 优先复用当前浏览器中已打开的 TokenHub 标签页（不关闭用户标签页），通过 `chrome.scripting.executeScript` 注入 `tokenhub-content.js`；**不等 `tab.status === 'complete'`**（页面外部资源可能长时间 loading），直接注入并 `ping` 握手，未就绪每 200ms 重试（上限 5s）
+- 优先复用当前浏览器中已打开的 TokenHub 标签页（不关闭用户标签页），通过 `chrome.scripting.executeScript` 注入 `tokenhub-content.js`；**不等 `tab.status === 'complete'`**（页面外部资源可能长时间 loading），以标签页更新事件 + 内容脚本就绪消息驱动握手，150ms 短间隔兜底（上限 5s），并发请求共享同一连接
 - 内容脚本重复注入时替换旧监听器避免多监听抢答；单次页面请求 8s 超时，桥接单次尝试 10s 超时或通信异常自动换标签重试一次（真正用户取消除外）
 - 没有可用 TokenHub 标签页时，自动创建一个 `active: false` 的临时标签页，并发请求共享，空闲 15 秒后自动关闭
 - 内容脚本仅响应本扩展请求，且严格限制两个 TokenHub 查询接口 URL、`POST` 方法与请求体大小
@@ -200,6 +200,7 @@ Content-Type: application/json
 
 - Qoder 请求：popup 直接 fetch（正常工作，保持现状）
 - TokenHub 请求：popup → `chrome.runtime.sendMessage` → background service worker 编排分页，底层 HTTP 通过 `tokenhub-bridge.js` 桥接到 TokenHub 同源标签页（页面内 fetch + `credentials: include`，不依赖扩展后台跨站 Cookie）
+- background 请求层对同 `type + date` 的并发请求做 in-flight 去重，并对成功结果做 10 秒内存短缓存（错误与 401/403/loginExpired 不缓存，认证错误/账号变化立即清空）；强制刷新透传 `force: true` 绕过缓存，单页网络/5xx 瞬时失败自动重试 1 次
 - 错误对象跨 message channel 需序列化：background 返回 `{ok:false, error:{message, status}}`，popup 侧还原为带 `status` 的 Error
 - AbortSignal 无法跨 channel 传递：background 侧保留 15s 单页超时，桥接层单次尝试 10s 超时自动换标签重试；popup 侧用「加载代数 generation」比对忽略过期响应——generation 只在 `loadTokenHubDashboard` 加载入口递增，切范围本地渲染不受在途请求干扰
 

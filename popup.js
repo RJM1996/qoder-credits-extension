@@ -103,13 +103,18 @@ let tokenhubCacheWriteSeq = 0;
  * @param {string} type - 'tokenhub-usage' | 'tokenhub-quota'
  * @param {string|null} [date=null] - 'tokenhub-usage' 专用：查询日期
  *   （'YYYY-MM-DD'，只返回当天明细）；null 查询周期全量
+ * @param {boolean} [force=false] - true 时要求 background 跳过其短 TTL 缓存
  * @returns {Promise<object>} 成功时 resolve 数据；失败时 reject Error（含 status）
  */
-function callTokenHubBackground(type, date) {
+function callTokenHubBackground(type, date, force) {
   return new Promise((resolve, reject) => {
     const message = { type };
     if (type === 'tokenhub-usage' && date) {
       message.date = date;
+    }
+    if (force) {
+      // 手动刷新 / 登录恢复：要求 service worker 跳过 10s 短 TTL 缓存与在途复用
+      message.force = true;
     }
     chrome.runtime.sendMessage(message, response => {
       if (chrome.runtime.lastError) {
@@ -146,10 +151,11 @@ function callTokenHubBackground(type, date) {
  *
  * @param {string} type - 'tokenhub-usage' | 'tokenhub-quota'
  * @param {string|null} [date=null] - 'tokenhub-usage' 专用：查询日期
+ * @param {boolean} [force=false] - true 时强制绕过 background 短 TTL 缓存
  * @returns {Promise<object>} background 返回的数据
  */
-async function requestTokenHub(type, date) {
-  return callTokenHubBackground(type, date);
+async function requestTokenHub(type, date, force) {
+  return callTokenHubBackground(type, date, force);
 }
 
 /** 当前 generation 是否仍为最新（过期响应应被忽略） */
@@ -219,7 +225,7 @@ function getSessionTokenHubUsage(range, forceRefresh) {
   const queryDate = (range === 'today') ? getTodayStr()
     : (range === 'yesterday') ? getYesterdayStr()
     : null;
-  const promise = requestTokenHub('tokenhub-usage', queryDate);
+  const promise = requestTokenHub('tokenhub-usage', queryDate, forceRefresh);
   tokenhubSessionCache.usageByRange[range] = { promise, time: Date.now() };
   // 失败时清除缓存（下次调用重新请求，避免缓存 rejected Promise）
   promise.catch(() => {
@@ -241,7 +247,7 @@ function getSessionTokenHubQuota(forceRefresh) {
   if (!forceRefresh && tokenhubSessionCache.quotaPromise && !isTokenHubSessionCacheExpired(tokenhubSessionCache.quotaTime)) {
     return tokenhubSessionCache.quotaPromise;
   }
-  const promise = requestTokenHub('tokenhub-quota');
+  const promise = requestTokenHub('tokenhub-quota', null, forceRefresh);
   tokenhubSessionCache.quotaPromise = promise;
   tokenhubSessionCache.quotaTime = Date.now();
   promise.catch(() => {
@@ -781,7 +787,7 @@ async function loadModelView(forceReload) {
   if (loadingEl) loadingEl.style.display = 'flex';
 
   try {
-    const quotaData = await getSessionTokenHubQuota(); // 会话缓存复用（切模型 tab 零请求）
+    const quotaData = await getSessionTokenHubQuota(!!forceReload); // 会话缓存复用（切模型 tab 零请求）
     const modes = (quotaData && quotaData.productivity && quotaData.productivity.modes) || [];
     window.TokenHubRenderer.renderTokenHubModelList(modes);
 

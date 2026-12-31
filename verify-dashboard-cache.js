@@ -150,7 +150,7 @@ function createSession(options = {}) {
   const runtime = {
     lastError: null,
     sendMessage(message, callback) {
-      networkLog.push({ type: message.type, date: message.date, at: Date.now() });
+      networkLog.push({ type: message.type, date: message.date, force: message.force === true, at: Date.now() });
       const netDelay = options.networkDelay === undefined ? 10 : options.networkDelay;
       const delay = typeof netDelay === 'function' ? netDelay(message) : netDelay;
       setTimeout(() => {
@@ -358,9 +358,12 @@ async function main() {
   assert(root4.textContent.includes('FreshModel'), '初始化后台刷新已更新为最新结果');
   const getCountBeforeForce = s4.storageLog.get.filter(k => k === CACHE_KEY || (Array.isArray(k) && k.includes(CACHE_KEY))).length;
   latestRemaining = 5000;
+  s4.networkLog.length = 0;
   await s4.window.eval('loadTokenHubDashboard(true)');
   const getCountAfterForce = s4.storageLog.get.filter(k => k === CACHE_KEY || (Array.isArray(k) && k.includes(CACHE_KEY))).length;
   assert(getCountAfterForce === getCountBeforeForce, '强制刷新绕过缓存读取（未新增 dashboard cache get）');
+  assert(s4.networkLog.length === 2 && s4.networkLog.every(m => m.force === true),
+    '强制刷新向 background 透传 force:true，跳过其短 TTL 缓存');
   await waitUntil(() => store4[CACHE_KEY].snapshot.quotaData.productivity.remaining === 5000, 1000);
   assert(store4[CACHE_KEY].snapshot.quotaData.productivity.remaining === 5000,
     '强制刷新成功后用最新结果写缓存');
