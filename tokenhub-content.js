@@ -21,6 +21,28 @@
   const MAX_BODY_LENGTH = 65536;
   const CONTENT_FETCH_TIMEOUT_MS = 8000;
   const HANDLER_KEY = '__qoderTokenhubPageBridgeHandler';
+  const TOKENHUB_ORIGIN_PREFIX = 'https://token-hub.alibaba-inc.com/';
+
+  function currentPageUrl() {
+    try {
+      return (typeof location !== 'undefined' && location && typeof location.href === 'string')
+        ? location.href
+        : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  // 注入完成后主动告知后台「监听器已就绪」，后台可立即握手而不必轮询等待
+  function notifyPageReady() {
+    try {
+      if (!chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') return;
+      chrome.runtime.sendMessage({ type: 'tokenhub-page-ready', url: currentPageUrl() }, () => {
+        // 读取 lastError，避免后台无监听时在页面控制台留下未检查的运行时错误
+        void (chrome.runtime && chrome.runtime.lastError);
+      });
+    } catch (_) {}
+  }
 
   // 重复注入时替换旧监听器，避免开发重载后多个 listener 同时抢答或旧代码不响应
   if (self[HANDLER_KEY]) {
@@ -30,7 +52,8 @@
   const handler = (message, sender, sendResponse) => {
     if (!message || typeof message !== 'object') return false;
     if (message.type === 'tokenhub-page-ping') {
-      if (!sender || sender.id === chrome.runtime.id) sendResponse({ ok: true });
+      // 回传当前文档 URL：后台据此拒绝 about:blank 等非 TokenHub 文档上的假就绪
+      if (!sender || sender.id === chrome.runtime.id) sendResponse({ ok: true, url: currentPageUrl() });
       return false;
     }
     if (message.type !== 'tokenhub-page-fetch') return false;
@@ -87,4 +110,5 @@
 
   self[HANDLER_KEY] = handler;
   chrome.runtime.onMessage.addListener(handler);
+  if (currentPageUrl().indexOf(TOKENHUB_ORIGIN_PREFIX) === 0) notifyPageReady();
 })();
