@@ -83,8 +83,11 @@ let tokenhubDashboardInFlightGeneration = 0;
  *   - 强制刷新（刷新按钮 / 重试）绕过缓存读取，直接用最新网络结果并写缓存。
  *   - 后台刷新失败沿用 TokenHubCockpit.showError(err, cachedSnapshot) 语义：
  *     保留缓存展示，401/403 仍提示登录失效。
- *   - 写入配额满时仅清理旧版本 dashboard key 后重试一次；缓存超过 4MB 时降级
- *     为轻量字段（去掉明细 items，仅保留日汇总与配额）或跳过持久化。
+ *   - 持久化只保存紧凑字段：明细压缩为 [chargedAt, credits, modeCode, appName,
+ *     packCode] 元组，配额只保留 cycle 与 productivity 展示必需字段，避免原始
+ *     大对象导致缓存写入失败或重开读取过慢；极端超大时再降级为仅存日汇总。
+ *   - 写入配额满时仅清理旧版本 dashboard key 后重试一次；持久化失败不阻断
+ *     当前页面展示。
  *   - 不触碰 Qoder 的 cache_qoder_* 与现有 cache_tokenhub_* 聚合缓存。
  */
 const TOKENHUB_DASHBOARD_CACHE_KEY = 'cache_tokenhub_dashboard_v1';
@@ -311,6 +314,89 @@ function jsonByteLength(value) {
 }
 
 /**
+ * 精简 quotaData：驾驶舱 / 预算规划 / 模型列表只依赖以下字段，原始响应中的
+ * apps、breakdown 等大数组无需持久化（这也是历史缓存可能超过 4MB 的主因）。
+ *
+ * @param {object|null} quotaData
+ * @returns {object|null}
+ */
+function slimTokenHubQuotaData(quotaData) {
+  if (!quotaData || typeof quotaData !== 'object') return null;
+  const cycle = quotaData.cycle && typeof quotaData.cycle === 'object' ? quotaData.cycle : {};
+  const p = quotaData.productivity && typeof quotaData.productivity === 'object'
+    ? quotaData.productivity
+    : {};
+  const slimModes = Array.isArray(p.modes)
+    ? p.modes.map(mode => {
+      if (!mode || typeof mode !== 'object') return mode;
+      const copy = {};
+      // modes 数量很少，保留标量/简单字段，供模型列表与 modeCode→名称映射使用
+      Object.keys(mode).forEach(key => {
+        const value = mode[key];
+        if (value === null || typeof value !== 'object') copy[key] = value;
+      });
+      return copy;
+    })
+    : [];
+  return {
+    cycle: {
+      dateFrom: cycle.dateFrom,
+      dateTo: cycle.dateTo,
+      zoneId: cycle.zoneId,
+      startDay: cycle.startDay
+    },
+    productivity: {
+      used: p.used,
+      total: p.total,
+      remaining: p.remaining,
+      percent: p.percent,
+      modes: slimModes
+    }
+  };
+}
+
+/**
+ * 将原始明细压缩为元组：[chargedAt, consumeCredits, modeCode, appName, packCode]
+ * cockpit buildContext 只依赖这五个字段；相比原始对象可减少一个数量级体积。
+ *
+ * @param {Array} items
+ * @returns {Array}
+ */
+function compactTokenHubItems(items) {
+  if (!Array.isArray(items)) return [];
+  return items.map(item => {
+    if (!item || typeof item !== 'object') return item;
+    return [
+      item.chargedAt,
+      item.consumeCredits,
+      item.modeCode == null ? null : item.modeCode,
+      item.appName == null ? null : item.appName,
+      item.packCode == null ? null : item.packCode
+    ];
+  });
+}
+
+/**
+ * 将紧凑元组还原为 cockpit 期望的明细对象
+ *
+ * @param {Array} compactItems
+ * @returns {Array}
+ */
+function expandTokenHubItems(compactItems) {
+  if (!Array.isArray(compactItems)) return [];
+  return compactItems.map(item => {
+    if (!Array.isArray(item)) return item;
+    return {
+      chargedAt: item[0],
+      consumeCredits: item[1],
+      modeCode: item[2] == null ? undefined : item[2],
+      appName: item[3] == null ? undefined : item[3],
+      packCode: item[4] == null ? undefined : item[4]
+    };
+  });
+}
+
+/**
  * 序列化驾驶舱快照为可持久化结构
  *
  * 注意：modeMap 是 Map，chrome.storage 序列化后会丢失，必须显式转为
@@ -334,15 +420,18 @@ function serializeTokenHubDashboardSnapshot(snapshot, options) {
     modeMapEntries = snap.modeMapEntries;
   }
   const receivedAt = Number(snap.receivedAt) || Date.now();
+  const items = light ? [] : (Array.isArray(snap.items) ? snap.items : []);
   return {
     version: TOKENHUB_DASHBOARD_CACHE_VERSION,
     receivedAt,
     savedAt: Date.now(),
     snapshot: {
-      items: light ? [] : (Array.isArray(snap.items) ? snap.items : []),
+      // items 保留空数组兼容旧解析逻辑；真实明细写到 compactItems，避免原始大对象
+      items: [],
+      compactItems: compactTokenHubItems(items),
       dayTotals: Array.isArray(snap.dayTotals) ? snap.dayTotals : [],
       isComplete: snap.isComplete !== false,
-      quotaData: snap.quotaData || null,
+      quotaData: slimTokenHubQuotaData(snap.quotaData),
       modeMapEntries,
       receivedAt,
       lightweight: light || undefined
@@ -372,8 +461,12 @@ function parseTokenHubDashboardCache(raw) {
     }
   }
 
+  const items = Array.isArray(snap.compactItems) && snap.compactItems.length
+    ? expandTokenHubItems(snap.compactItems)
+    : snap.items;
+
   return {
-    items: snap.items,
+    items,
     dayTotals: snap.dayTotals,
     isComplete: snap.isComplete !== false,
     quotaData: snap.quotaData,
@@ -478,7 +571,8 @@ function setStorageLocalWithDashboardQuotaRetry(obj, canWrite) {
 }
 
 /**
- * 持久化驾驶舱快照（>4MB 时降级轻量字段，仍超限则跳过；任何失败不抛错）
+ * 持久化驾驶舱快照（紧凑字段通常只有几十~几百 KB；>4MB 时降级为仅日汇总；
+ * 始终尝试落盘，任何失败不抛错）
  *
  * @param {object} snapshot
  * @param {number} [generation] - 快照所属加载代数，过期写入直接丢弃
@@ -498,7 +592,6 @@ function persistTokenHubDashboardSnapshot(snapshot, generation) {
       if (!(jsonByteLength(payload) <= TOKENHUB_DASHBOARD_CACHE_MAX_BYTES)) {
         // 超大缓存降级为轻量字段（去掉明细 items，保留日汇总、配额与模型映射）
         payload = serializeTokenHubDashboardSnapshot(snapshot, { light: true });
-        if (!(jsonByteLength(payload) <= TOKENHUB_DASHBOARD_CACHE_MAX_BYTES)) return false;
       }
       if (!stillCurrent()) return false;
       const obj = {};
@@ -1422,6 +1515,9 @@ async function loadTokenHubDashboard(forceRefresh) {
       if (!isLatestTokenHubGeneration(generation) || !snapshot) return null;
 
       tokenhubDashboardSnapshot = snapshot;
+      // 先发起持久化写入（紧凑序列化很快），让缓存在本次渲染期间即可落盘；
+      // 不等它完成才展示，避免拖慢首屏。
+      const persistPromise = persistTokenHubDashboardSnapshot(snapshot, generation);
 
       // 同步预热「模型」tab 数据，切过去可直接显示
       const modes = (snapshot.quotaData && snapshot.quotaData.productivity &&
@@ -1439,7 +1535,7 @@ async function loadTokenHubDashboard(forceRefresh) {
       }
 
       // 后台刷新成功：更新持久化缓存（失败不破坏功能；过期代数写入会被丢弃）
-      await persistTokenHubDashboardSnapshot(snapshot, generation);
+      await persistPromise;
       return snapshot;
     } catch (err) {
       if (isAuthError(err) || err.loginExpired) invalidateTokenHubSessionCache();
